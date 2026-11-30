@@ -346,7 +346,11 @@ component shaped like a JMESPath or jq expression, the same `[]`, `[?`,
 `to_entries[]|select(.key)` name fields, not files. A dotted name ending in
 a key extension (`s.key`, `self.key`) still asks: nothing in its shape
 separates an object field from a key file, and `server.key` is the common
-case.
+case. A template name, `.env.<anything>.example|sample|template|dist` (such as
+`.env.development.local.example`), is not a live env file, while
+`.env.example.local` still asks. Terraform's `each.key` and `var.key`, bare or
+inside `[...]`, are expressions rather than key files and do not ask; `local.key`,
+`self.key` and `server.key` still do.
 
 ### Heredoc bodies written as data
 
@@ -430,7 +434,8 @@ the prompt would hand over exactly what the prompt exists to withhold.
 Each Bash reader ask appends a diagnostic record with `ts`, `hook`,
 `session`, `decision` and the complete command flattened to one line.
 The default log is `${HOME}/.claude/local/hook-ask-decisions.log`;
-`HOOK_DIAG_ASK_LOG` overrides it for tests or other collectors. Decision
+`HOOK_DIAG_ASK_LOG` overrides it for tests or other collectors; records from a non-UUID `session_id` are written
+only when `HOOK_DIAG_ASK_LOG` is set. Decision
 classes are `ask:literal`, `ask:wildcard` and `ask:inspection` (reserved
 tokenizer bytes). Logging failure leaves the
 permission decision intact. The log contains command text, so keep it
