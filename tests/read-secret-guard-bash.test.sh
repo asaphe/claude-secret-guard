@@ -572,5 +572,43 @@ run ASK "secret read after a 100 KB glob"       "cat *${longglob} .env"
 run ASK "secret name inside a 5 KB brace word"  "cat {.env,x:${longglob:0:5000}}"
 run ASK "brace words past the per-command budget" "cat $many server.{pem,crt}"
 
+# --- template names, Terraform key expressions, and the ask log ---
+run SILENT "multi-part env template"          "cat .env.development.local.example"
+run SILENT "multi-part env template in a dir" "cat apps/web/.env.development.local.example"
+run SILENT "terraform each.key"               "echo each.key"
+run SILENT "terraform var.key"                "grep var.key main.tf"
+run SILENT "terraform indexed each.key"       "echo 'data.x.y[each.key]'"
+run ASK "multi-part live env file"            "cat .env.development.local"
+run ASK "env example with a suffix"           "cat .env.example.local"
+run ASK "local.key"                           "cat local.key"
+run ASK "self.key"                            "cat self.key"
+run ASK "server.key"                          "cat server.key"
+run ASK "tls/tls.key"                         "cat tls/tls.key"
+run ASK "each.key under .ssh"                 "cat ~/.ssh/each.key"
+run ASK "var.key as a path"                   "cat /etc/ssl/var.key"
+run ASK "each.key relative path"              "cat ./each.key"
+
+ask_payload() { jq -nc --arg s "$1" '{session_id:$s,tool_input:{command:"cat .env"}}'; }
+LOGHOME=$(mktemp -d)
+out=$(ask_payload probe | env -u HOOK_DIAG_ASK_LOG HOME="$LOGHOME" bash "$GUARD" 2>/dev/null)
+if grep -q '"permissionDecision":[[:space:]]*"ask"' <<<"$out" && [ ! -e "$LOGHOME/.claude/local/hook-ask-decisions.log" ]; then
+  printf 'ok   non-UUID session asks without writing the default log\n'; pass=$((pass + 1))
+else
+  printf 'FAIL non-UUID session asks without writing the default log\n'; fail=$((fail + 1))
+fi
+out=$(ask_payload 123e4567-e89b-12d3-a456-426614174000 | env -u HOOK_DIAG_ASK_LOG HOME="$LOGHOME" bash "$GUARD" 2>/dev/null)
+if grep -q '"permissionDecision":[[:space:]]*"ask"' <<<"$out" && [ "$(grep -c '^---$' "$LOGHOME/.claude/local/hook-ask-decisions.log" 2>/dev/null)" = 1 ]; then
+  printf 'ok   UUID session writes one default-log record\n'; pass=$((pass + 1))
+else
+  printf 'FAIL UUID session writes one default-log record\n'; fail=$((fail + 1))
+fi
+ask_payload probe | HOOK_DIAG_ASK_LOG="$LOGHOME/explicit.log" HOME="$LOGHOME" bash "$GUARD" >/dev/null 2>&1
+if grep -q '^session=probe$' "$LOGHOME/explicit.log" 2>/dev/null; then
+  printf 'ok   explicit log keeps non-UUID records\n'; pass=$((pass + 1))
+else
+  printf 'FAIL explicit log keeps non-UUID records\n'; fail=$((fail + 1))
+fi
+rm -rf "$LOGHOME"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

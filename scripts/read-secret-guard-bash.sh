@@ -30,10 +30,14 @@ ask() {
   local log session flat
   log=${HOOK_DIAG_ASK_LOG:-${HOME}/.claude/local/hook-ask-decisions.log}
   session=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' | tr -dc 'A-Za-z0-9-')
+  # Hand-built probe payloads (non-UUID session) must not pollute the shared default log.
+  if [ -z "${HOOK_DIAG_ASK_LOG:-}" ] && [[ ! $session =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+    log=
+  fi
   # shellcheck disable=SC2030,SC2031  # tr, not ${CMD//$'\n'/ } (~50 s on bash 3.2 for 37 KB); C by export, as lastpipe restores a LC_ALL=C prefix here
   flat=$(export LC_ALL=C; printf '%s' "$CMD" | tr '\r\n' '  ')
   # Diagnostics must never replace the permission decision when the log is unwritable.
-  { mkdir -p "$(dirname "$log")" && (
+  { [ -n "$log" ] && mkdir -p "$(dirname "$log")" && (
     umask 077
     printf '%s\n' '---' "ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'hook=read-secret-guard-bash' \
       "session=$session" "decision=${2:-ask:literal}" "cmd=$flat" >>"$log"
@@ -405,9 +409,11 @@ KEY_STEM='\.(pem|key|p12|pfx)'
 SSH_STEM='id_'
 KUBE_STEM='kubeconfig'
 RE_ENV="^-*${ENV_STEM}(\..+)?$"
-RE_ENV_SAMPLE='^-*\.env\.(example|sample|template)$'
+RE_ENV_SAMPLE='^-*\.env(\.[^/]+)?\.(example|sample|template|dist)$'
 RE_KEY_NAME="${KEY_STEM}$|^-*${SSH_STEM}(rsa|ed25519|ecdsa|dsa)$|^-*${KUBE_STEM}$"
 RE_KEY_PATH='\.kube/config$|(^|/)\.ssh(/|$)'
+# Terraform's each.key/var.key (also inside [..]) are expressions, never file names.
+RE_TF_KEY='(^|\[)(each|var)\.key\]?$'
 # A stem counts only as a whole name segment of the last path component, never inside another word — see README § Which wildcards are asked about.
 RE_GLOB_SECRET="${ENV_STEM}([*?._~-]|\[[^]0-9*]|\$)|${KEY_STEM}([*?._~-]|\[[^]0-9*]|\$)|(^|[*?])${SSH_STEM}|[._-]${SSH_STEM}(rsa|ed25519|ecdsa|dsa)|(^|[*?._-])${KUBE_STEM}"
 # Up to 16 punctuation or space characters, the gap a brace split leaves between a stem's letters; letters are excluded, or dotted jq paths match.
@@ -573,7 +579,7 @@ while IFS= read -r -d '' token || { SCAN_EOF=1; false; }; do
       ask_read "$token" "it looks like a live env file, which usually holds secrets"
     fi
     # Case-insensitive throughout: the matchers name files, and the filesystem this runs on is usually case-insensitive too.
-    if [[ $BASENAME =~ $RE_KEY_NAME ]] || [[ $alt =~ $RE_KEY_PATH ]]; then
+    if { [[ $BASENAME =~ $RE_KEY_NAME ]] && [[ ! $alt =~ $RE_TF_KEY ]]; } || [[ $alt =~ $RE_KEY_PATH ]]; then
       ask_read "$token" "it looks like a private key or kubeconfig"
     fi
   done
