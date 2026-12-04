@@ -59,6 +59,33 @@ if [ "$REFRESH" -eq 0 ] && [ -s "$CACHE_FILE" ]; then
   exit 0
 fi
 
+# Cross-session layer, opt-in per URI: see README § Keychain persistence.
+# shellcheck source-path=SCRIPTDIR
+source "$(dirname "${BASH_SOURCE[0]}")/op-persist.sh"
+PERSIST_FILE=$(op_persist_file)
+KC_SERVICE=$(op_persist_service "$ACCOUNT" "$URI")
+persist=0
+if [ -f "$PERSIST_FILE" ] && [ -n "$(op_persist_ttl)" ] \
+  && command -v security >/dev/null 2>&1 && command -v xxd >/dev/null 2>&1; then
+  want="$URI"
+  [ -n "$ACCOUNT" ] && want="$ACCOUNT $URI"
+  if grep -qxF -- "$want" "$PERSIST_FILE"; then persist=1; fi
+fi
+
+if [ "$persist" -eq 1 ] && [ "$REFRESH" -eq 0 ]; then
+  if hex=$(security find-generic-password -s "$KC_SERVICE" -a "$USER" -w 2>/dev/null); then
+    if op_persist_fresh "$(op_persist_stamp "$KC_SERVICE")" && [[ "$hex" =~ ^[0-9a-f]+$ ]]; then
+      (umask 077; printf '%s' "$hex" | xxd -r -p >| "$CACHE_FILE")
+      if [ -s "$CACHE_FILE" ]; then
+        emit
+        exit 0
+      fi
+    fi
+    # Stale or malformed: removed now, so an entry is never left past its TTL just because the read below fails.
+    op_persist_delete "$KC_SERVICE"
+  fi
+fi
+
 if [ -n "$ACCOUNT" ]; then
   VALUE=$(op read --account "$ACCOUNT" "$URI")
 else
@@ -72,4 +99,16 @@ fi
 
 umask 077
 printf '%s' "$VALUE" >| "$CACHE_FILE" # >| because an inherited noclobber refused the overwrite --refresh exists for
+
+if [ "$persist" -eq 1 ]; then
+  # Hex-encoded and fed on stdin: no quoting to escape inside `security -i`, and the value never enters an argv.
+  hex=$(printf '%s' "$VALUE" | xxd -p | tr -d '\n')
+  if [ "${#hex}" -gt "$OP_PERSIST_HEX_MAX" ]; then
+    echo "op-cache: $URI is too large to persist (over $((OP_PERSIST_HEX_MAX / 2)) bytes); cached for this session only" >&2
+  else
+    # The write time goes in the comment attribute (-j), so the sweep can date an entry without reading its value.
+    printf 'add-generic-password -U -s "%s" -a "%s" -j "%s" -w "%s"\n' "$KC_SERVICE" "$USER" "$(date +%s)" "$hex" \
+      | security -i >/dev/null 2>&1 || echo "op-cache: could not persist $URI to the Keychain; the next session reads 1Password again" >&2
+  fi
+fi
 emit

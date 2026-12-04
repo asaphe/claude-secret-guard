@@ -22,4 +22,34 @@ if [ -n "$SESSION_ID" ]; then
   rm -f "/tmp/claude-op-reads-${SESSION_ID}"
 fi
 
+# Keychain layer: delete entries past their TTL or no longer allowlisted — see README § Keychain persistence.
+sweep_keychain() {
+  command -v security >/dev/null 2>&1 || return 0
+  # shellcheck source-path=SCRIPTDIR
+  source "$(dirname "${BASH_SOURCE[0]}")/op-persist.sh" || return 0
+  local stamp every line svc icmt dump keep=" "
+  stamp="${XDG_CACHE_HOME:-$HOME/.cache}/secret-guard/keychain-sweep.stamp"
+  every="${SECRET_GUARD_OP_SWEEP_EVERY_MIN:-15}"
+  # Listing the Keychain costs ~0.3 s, too much for every turn's Stop.
+  [ "$every" != 0 ] && [ -n "$(find "$stamp" -mmin "-$every" 2>/dev/null)" ] && return 0
+  if [ -f "$(op_persist_file)" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] && keep="${keep}$(op_persist_line_service "$line") "
+    done < "$(op_persist_file)"
+  fi
+  dump=$(security dump-keychain 2>/dev/null) || return 0
+  # One "<service> <stamp>" per entry, from attributes only: no value is read to date an entry.
+  printf '%s\n' "$dump" | awk '
+    /^keychain: / { if (s != "") print s, c; s = ""; c = "" }
+    match($0, /"svce"<blob>="secret-guard-op-[0-9a-f]+"/) { s = substr($0, RSTART + 14, RLENGTH - 15) }
+    match($0, /"icmt"<blob>="[0-9]+"/) { c = substr($0, RSTART + 14, RLENGTH - 15) }
+    END { if (s != "") print s, c }' | sort -u \
+    | while read -r svc icmt; do
+        if [[ "$keep" != *" $svc "* ]] || ! op_persist_fresh "$icmt"; then op_persist_delete "$svc"; fi
+      done
+  # Stamped only after a completed pass, so a failed listing is retried at the next Stop instead of 15 minutes later.
+  mkdir -p "${stamp%/*}" && : >| "$stamp"
+}
+sweep_keychain || true
+
 exit 0

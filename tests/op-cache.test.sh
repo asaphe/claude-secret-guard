@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2319  # check() takes the status of the condition on the line before it, by design
 # Regression tests for the masked-cache wrappers: a read that succeeds but returns nothing must fail closed.
 set -uo pipefail
 
@@ -18,6 +19,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/secret-guard-caches.XXXXXX") || {
   exit 1
 }
 trap 'rm -rf "$WORK"' EXIT
+export SECRET_GUARD_OP_PERSIST_FILE="$WORK/no-persist.allow"  # keep the real allowlist and Keychain out of the cases above the persistence block
 
 # Not routed through fixture-value.sh: this is deliberately not secret-shaped, so it needs no allowlist entry.
 FIXTURE=NOT_A_SECRET_FIXTURE
@@ -114,6 +116,151 @@ for spec in op-cache.sh:op:op://V/I/f sm-cache.sh:aws:some-secret-id; do
   expect_exit "${script%.sh}: --refresh overwrites the cached value under noclobber" 0 "$?"
   rm -rf "/tmp/op-cache-$SESSION" "/tmp/sm-cache-$SESSION"
 done
+
+# Keychain persistence: a file-backed `security` stub (value in kc/<service>, -j write time in kc/<service>.icmt) and an `op` that counts its calls, so a hit is proven by op NOT running.
+mkdir -p "$WORK/kc"
+cat > "$WORK/bin/security" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  find-generic-password)
+    shift; w=""; while [ \$# -gt 0 ]; do case "\$1" in -s) s=\$2; shift ;; -w) w=1 ;; esac; shift; done
+    [ -e "$WORK/kc/\$s" ] || exit 44
+    if [ -n "\$w" ]; then cat "$WORK/kc/\$s"; else printf '    "icmt"<blob>="%s"\n' "\$(cat "$WORK/kc/\$s.icmt" 2>/dev/null)"; fi ;;
+  -i)
+    read -r line
+    if [ "\${#line}" -gt 4096 ]; then exit 1; fi
+    s=\$(printf '%s' "\$line" | sed -E 's/.* -s "([^"]*)".*/\1/'); w=\$(printf '%s' "\$line" | sed -E 's/.* -w "([^"]*)".*/\1/'); j=\$(printf '%s' "\$line" | sed -nE 's/.* -j "([^"]*)".*/\1/p')
+    printf '%s' "\$w" > "$WORK/kc/\$s"; printf '%s' "\$j" > "$WORK/kc/\$s.icmt" ;;
+  delete-generic-password) shift; while [ \$# -gt 0 ]; do [ "\$1" = -s ] && s=\$2; shift; done; rm -f "$WORK/kc/\$s" "$WORK/kc/\$s.icmt" ;;
+  dump-keychain)
+    for f in "$WORK"/kc/*; do case "\$f" in *.icmt) continue ;; esac; [ -e "\$f" ] || continue
+      printf 'keychain: "x"\n    "icmt"<blob>="%s"\n    "svce"<blob>="%s"\n' "\$(cat "\$f.icmt" 2>/dev/null)" "\${f##*/}"; done
+    printf 'keychain: "x"\n    "svce"<blob>="someone-else"\n' ;;
+esac
+EOF
+chmod +x "$WORK/bin/security"
+printf '#!/usr/bin/env bash\necho x >> "%s/op-calls"\necho "%s"\n' "$WORK" "$FIXTURE" > "$WORK/bin/op"
+chmod +x "$WORK/bin/op"
+printf 'op://V/Persist/f\n' > "$WORK/persist.allow"
+
+persist_run() {  # persist_run <uri> [extra args...]; one fresh session per call, prints the cached value
+  local s="cachetest-kc-$$-$RANDOM" uri="$1"; shift
+  PATH="$WORK/bin:$PATH" CLAUDE_CODE_SESSION_ID="$s" SECRET_GUARD_OP_PERSIST_FILE="$WORK/persist.allow" \
+    bash "$ROOT/scripts/op-cache.sh" "$@" --mask "$uri" >/dev/null 2>"$WORK/err" || return $?
+  cat "/tmp/op-cache-$s/"* 2>/dev/null
+  rm -rf "/tmp/op-cache-$s"
+}
+op_calls() { wc -l < "$WORK/op-calls" 2>/dev/null | tr -d ' ' || echo 0; }
+entries() { find "$WORK/kc" -type f ! -name '*.icmt' | wc -l | tr -d ' '; }
+check() {  # check <label> <condition-exit-status> <detail>
+  if [ "$2" -eq 0 ]; then ok "$1"; else bad "$1" "$3"; fi
+}
+# shellcheck source-path=SCRIPTDIR
+source "$ROOT/scripts/op-persist.sh"
+SVC=$(op_persist_service "" op://V/Persist/f)
+HEX=$(printf '%s' "$FIXTURE" | xxd -p | tr -d '\n')
+NOW=$(date +%s)
+
+: > "$WORK/op-calls"
+v1=$(persist_run op://V/Persist/f); v2=$(persist_run op://V/Persist/f)
+[ "$(op_calls)" = 1 ] && [ "$v1" = "$FIXTURE" ] && [ "$v2" = "$FIXTURE" ]
+check "op-cache: an allowlisted URI is served from the Keychain in a second session" $? "op calls=$(op_calls) v1=$v1 v2=$v2"
+[ "$(cat "$WORK/kc/$SVC")" = "$HEX" ] && [[ "$(cat "$WORK/kc/$SVC.icmt")" =~ ^[0-9]+$ ]]
+check "op-cache: the value is stored as hex and the write time as the comment attribute" $? "value=$(cat "$WORK/kc/$SVC") icmt=$(cat "$WORK/kc/$SVC.icmt")"
+
+: > "$WORK/op-calls"
+persist_run op://V/Other/f >/dev/null; persist_run op://V/Other/f >/dev/null
+[ "$(op_calls)" = 2 ] && [ "$(entries)" = 1 ]
+check "op-cache: a URI not on the allowlist is never written to or read from the Keychain" $? "op calls=$(op_calls) entries=$(entries)"
+
+: > "$WORK/op-calls"
+persist_run op://V/Persist/f --refresh >/dev/null
+[ "$(op_calls)" = 1 ]
+check "op-cache: --refresh bypasses the Keychain" $? "op calls=$(op_calls)"
+
+: > "$WORK/op-calls"
+printf '%s' "$((NOW - 14400 - 5))" > "$WORK/kc/$SVC.icmt"
+persist_run op://V/Persist/f >/dev/null
+[ "$(op_calls)" = 1 ]
+check "op-cache: the default TTL is 4 hours" $? "op calls=$(op_calls)"
+
+: > "$WORK/op-calls"
+printf '%s' "$((NOW - 14400 - 5))" > "$WORK/kc/$SVC.icmt"
+SECRET_GUARD_OP_PERSIST_TTL=43200 persist_run op://V/Persist/f >/dev/null
+[ "$(op_calls)" = 0 ]
+check "op-cache: a launch-time TTL of 12 hours extends it" $? "op calls=$(op_calls)"
+
+[ "$(SECRET_GUARD_OP_PERSIST_TTL=999999 op_persist_ttl)" = 43200 ]
+check "op-persist: a TTL above 12 hours is capped at 12 hours" $? "got $(SECRET_GUARD_OP_PERSIST_TTL=999999 op_persist_ttl)"
+
+: > "$WORK/op-calls"
+printf '%s' "$((NOW + 315360000))" > "$WORK/kc/$SVC.icmt"
+persist_run op://V/Persist/f >/dev/null
+[ "$(op_calls)" = 1 ]
+check "op-cache: an entry stamped in the future is treated as expired" $? "op calls=$(op_calls)"
+
+: > "$WORK/op-calls"
+printf 'not-hex' > "$WORK/kc/$SVC"
+v=$(persist_run op://V/Persist/f)
+[ "$(op_calls)" = 1 ] && [ "$v" = "$FIXTURE" ]
+check "op-cache: a malformed Keychain entry falls back to 1Password" $? "op calls=$(op_calls) v=$v"
+
+: > "$WORK/op-calls"
+SECRET_GUARD_OP_PERSIST_TTL=0 persist_run op://V/Persist/f >/dev/null
+[ "$(op_calls)" = 1 ]
+check "op-cache: TTL 0 disables persistence" $? "op calls=$(op_calls)"
+
+# An expired entry is deleted even when the 1Password read that follows fails, so it never outlives its TTL.
+printf '%s' "1000" > "$WORK/kc/$SVC.icmt"
+printf '#!/usr/bin/env bash\necho "op locked" >&2; exit 6\n' > "$WORK/bin/op"; chmod +x "$WORK/bin/op"
+persist_run op://V/Persist/f >/dev/null
+[ "$(entries)" = 0 ]
+check "op-cache: an expired entry is deleted even when 1Password then fails" $? "entries=$(entries)"
+
+# A value too large for one `security -i` line is refused with a message instead of failing silently.
+printf '#!/usr/bin/env bash\nhead -c 3000 /dev/zero | tr "\\\\0" a\n' > "$WORK/bin/op"; chmod +x "$WORK/bin/op"
+persist_run op://V/Persist/f >/dev/null
+[ "$(entries)" = 0 ] && grep -q "too large to persist" "$WORK/err"
+check "op-cache: a value too large for the Keychain is refused with a message" $? "entries=$(entries) err=$(cat "$WORK/err")"
+
+# The sweep keeps fresh allowlisted entries and deletes expired, future-stamped and de-listed ones; it is throttled.
+SVC_FRESH=$(op_persist_service "" op://V/Persist/f)
+SVC_OLD=$(op_persist_service acct op://V/Old/f)
+SVC_SPACE=$(op_persist_service "" "op://V/My Item/f")
+SVC_FUTURE=$(op_persist_service "" op://V/Future/f)
+SVC_GONE=$(op_persist_service "" op://V/Removed/f)
+printf 'op://V/Persist/f\nacct op://V/Old/f\nop://V/My Item/f\nop://V/Future/f\n' > "$WORK/persist.allow"
+sweep() {  # sweep <every-min>
+  printf '{"session_id":"cachetest-sweep-%s"}' "$$" | PATH="$WORK/bin:$PATH" XDG_CACHE_HOME="$WORK/cache" \
+    SECRET_GUARD_OP_PERSIST_FILE="$WORK/persist.allow" SECRET_GUARD_OP_SWEEP_EVERY_MIN="$1" bash "$ROOT/scripts/op-cache-cleanup.sh" 2>"$WORK/err"
+}
+put() { printf '%s' "$HEX" > "$WORK/kc/$1"; printf '%s' "$2" > "$WORK/kc/$1.icmt"; }  # put <service> <stamp>
+seed() { put "$SVC_FRESH" "$NOW"; put "$SVC_OLD" 1000; put "$SVC_SPACE" "$NOW"; put "$SVC_FUTURE" "$((NOW + 315360000))"; put "$SVC_GONE" "$NOW"; }
+rm -rf "$WORK/cache"; seed; sweep 15
+[ -f "$WORK/kc/$SVC_FRESH" ] && [ -f "$WORK/kc/$SVC_SPACE" ] && [ ! -e "$WORK/kc/$SVC_OLD" ] && [ ! -e "$WORK/kc/$SVC_FUTURE" ] && [ ! -e "$WORK/kc/$SVC_GONE" ]
+check "cleanup: the sweep keeps fresh allowlisted entries (a URI with a space included) and deletes expired, future-stamped and de-listed ones" $? "left: $(ls "$WORK/kc")"
+seed; sweep 15
+[ -e "$WORK/kc/$SVC_OLD" ]
+check "cleanup: a second sweep inside the window is skipped" $? "it ran again"
+# A leading-zero stamp is read in base 10: as octal it aborted the sweep loop, leaving every later entry in place.
+rm -rf "$WORK"/kc/*
+cp "$WORK/persist.allow" "$WORK/persist.allow.keep"; for n in 1 2 3 4 5 6 7 8; do printf 'op://V/Zero%s/f\n' "$n"; done > "$WORK/persist.allow"
+for n in 1 2 3 4 5 6 7 8; do put "$(op_persist_service "" "op://V/Zero$n/f")" 1000; done
+put "$(op_persist_service "" op://V/Zero5/f)" 0000000009
+sweep 0
+[ "$(entries)" = 0 ]
+check "cleanup: a leading-zero stamp does not stop the sweep" $? "left: $(entries) entries; err=$(cat "$WORK/err")"
+mv "$WORK/persist.allow.keep" "$WORK/persist.allow"
+SECRET_GUARD_OP_PERSIST_TTL=0 sweep 0
+[ "$(entries)" = 0 ]
+check "cleanup: TTL 0 sweeps every entry away" $? "left: $(ls "$WORK/kc")"
+mv "$WORK/persist.allow" "$WORK/persist.allow.off"; seed; sweep 0
+[ "$(entries)" = 0 ]
+check "cleanup: a removed allowlist file sweeps every entry away" $? "left: $(ls "$WORK/kc")"
+# A listing that fails leaves no stamp, so the next Stop retries instead of waiting out the window.
+rm -rf "$WORK/cache"; printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/security"; sweep 15
+[ ! -e "$WORK/cache/secret-guard/keychain-sweep.stamp" ]
+check "cleanup: a failed Keychain listing does not stamp the sweep" $? "stamp written"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
