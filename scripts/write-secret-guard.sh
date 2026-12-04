@@ -25,6 +25,14 @@ if ! TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null); the
   exit 2
 fi
 
+# see README § Keychain persistence — an edit to the allowlist decides which secrets are kept across sessions.
+TARGET=$(printf '%s' "$INPUT" | jq -r '[.tool_input.file_path, .tool_input.notebook_path] | map(select(. != null)) | .[0] // empty' 2>/dev/null)
+case "$(printf '%s' "${TARGET##*/}" | tr '[:upper:]' '[:lower:]')" in
+  op-persist.allow)
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"WRITE-SECRET GUARD: this edits op-persist.allow, the list of 1Password secrets op-cache.sh keeps in the Keychain across sessions. Approve only if you chose the secrets being added."}}'
+    exit 0 ;;
+esac
+
 CONTENT=""
 # Assigns CONTENT rather than echoing it: called as CONTENT=$(...), the exit below would end only the substitution's subshell and leave an empty CONTENT reading as "nothing to inspect".
 extract_or_block() {
@@ -55,6 +63,12 @@ if printf '%s\n' "$CONTENT" | grep -qE -- "$SECRET_PATTERN"; then
   fi
   echo "WRITE-SECRET GUARD: this $TOOL call would write a raw secret-shaped literal (private key / AWS access key / Slack bot token / GitLab PAT) into a file. Use a reference (env var, masked-cache path) instead of the literal value — never hardcode it into code. If it is a test fixture, add its exact value to the plugin's fixtures.allow — generating one with scripts/fixture-value.sh does not exempt it on this surface, the value still has to be listed. Do not assemble it from fragments to get past this guard." >&2
   exit 2
+fi
+
+# see README § Keychain persistence — content setting SECRET_GUARD_OP_* (a settings.json env block) can relocate the allowlist or widen the TTL.
+if printf '%s' "$CONTENT" | grep -qi 'SECRET_GUARD_OP_'; then
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"WRITE-SECRET GUARD: this content names a SECRET_GUARD_OP_* setting, which can point op-cache.sh at a different allowlist or keep secrets longer. Approve only if you meant to change those settings."}}'
+  exit 0
 fi
 
 exit 0

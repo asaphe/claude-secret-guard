@@ -49,6 +49,19 @@ ask() {
   exit 0
 }
 
+# see README § Keychain persistence — a command naming the layer's entries, allowlist or settings could read, forge or widen it outside op-cache.sh.
+_sg_nc=""; shopt -q nocasematch && _sg_nc=1; shopt -s nocasematch
+_sg_kc_reveal="find-(generic|internet)-password([^;&|]*[[:space:]])?[\"']?-[a-z]*[wg][a-z]*([^a-z-]|\$)|dump-keychain([^;&|]*[[:space:]])?[\"']?-[a-z]*d[a-z]*([^a-z-]|\$)"
+_sg_relocate='(^|[[:space:];&|(])(HOME|XDG_CONFIG_HOME)=[^[:space:]]*[[:space:]]([^;&|]*[[:space:]])?[^[:space:];&|]*op-cache\.sh'
+_sg_export='(^|[[:space:];&|(])export[[:space:]]+([^;&|]*[[:space:]])?(HOME|XDG_CONFIG_HOME)([=[:space:];&|]|$)'
+if [[ $CMD == *secret-guard-op-* || $CMD == *op-persist.allow* || $CMD == *SECRET_GUARD_OP_PERSIST_* || $CMD == *SECRET_GUARD_OP_SWEEP_* ]] \
+   || { [[ $CMD == *security* ]] && [[ $CMD =~ $_sg_kc_reveal ]]; } || [[ $CMD =~ $_sg_relocate ]] \
+   || { [[ $CMD == *op-cache.sh* ]] && [[ $CMD =~ $_sg_export ]]; }; then
+  [ -n "$_sg_nc" ] || shopt -u nocasematch
+  ask "READ-SECRET GUARD: this command reaches the op-cache Keychain layer: it names a secret-guard-op-* entry, the op-persist.allow list or a SECRET_GUARD_OP_* setting, prints a Keychain secret with security (-w, -g or dump-keychain -d), or runs op-cache.sh with a relocated HOME or XDG_CONFIG_HOME. That can put a kept secret in the transcript, forge an entry, or widen which secrets are kept across sessions. Approve only if you meant to." "ask:persist-layer"
+fi
+[ -n "$_sg_nc" ] || shopt -u nocasematch
+
 # Where the decoder joins an ASCII byte, a quote, separator or space included, to the character before it, the shell parses such a command unlike any C scan here.
 if [ -n "${SG_ASCII_TRAIL:-}" ]; then
   case $CMD in

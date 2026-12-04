@@ -610,5 +610,41 @@ else
 fi
 rm -rf "$LOGHOME"
 
+# --- the op-cache Keychain layer: naming its entries, allowlist or settings asks; ordinary op-cache use does not ---
+run ASK    "raw Keychain read of a persisted entry"  "security find-generic-password -s secret-guard-op-0123 -w"
+run ASK    "forging an entry"                        "security add-generic-password -U -s secret-guard-op-0123 -a me -w 6162"
+run ASK    "appending to the allowlist"              "echo op://Prod/DB/password >> ~/.config/secret-guard/op-persist.allow"
+run ASK    "allowlist named in upper case"           "cat ~/.config/secret-guard/OP-PERSIST.ALLOW"
+run ASK    "pointing op-cache at another allowlist"  "SECRET_GUARD_OP_PERSIST_FILE=/tmp/mine.allow op-cache.sh --mask op://V/I/f"
+run ASK    "widening the TTL inline"                 "SECRET_GUARD_OP_PERSIST_TTL=43200 op-cache.sh --mask op://V/I/f"
+run ASK    "changing the sweep interval inline"      "SECRET_GUARD_OP_SWEEP_EVERY_MIN=0 bash op-cache-cleanup.sh"
+run SILENT "ordinary op-cache use"                   "op-cache.sh --account a.1password.com --mask op://V/I/f"
+run SILENT "an unrelated security lookup"            "security find-certificate -a -c Apple"
+run ASK    "printing any generic password"           "security find-generic-password -a me -w"
+run ASK    "printing an internet password"           "security find-internet-password -s example.com -w"
+run ASK    "-g prints the password too"              "security find-generic-password -g -s anything"
+run ASK    "combined short flags"                    "security find-generic-password -gs anything"
+run ASK    "dumping the Keychain with data"          "security dump-keychain -d"
+run ASK    "a relocated XDG_CONFIG_HOME"             "XDG_CONFIG_HOME=/tmp/c op-cache.sh --mask op://V/I/f"
+run ASK    "a relocated HOME via env"                "env HOME=/tmp/h ~/.claude/scripts/op-cache.sh --mask op://V/I/f"
+run SILENT "attributes only, no -w or -g"            "security find-generic-password -s anything -a me"
+run SILENT "dump-keychain without -d"                "security dump-keychain"
+run SILENT "HOME= for an unrelated command"          "HOME=/tmp/h git status && op-cache.sh --mask op://V/I/f"
+# shellcheck disable=SC2016  # literal command text, never expanded
+run ASK    "-w inside a command substitution"        'TOKEN=$(security find-generic-password -a "$USER" -w)'
+# shellcheck disable=SC2016  # literal command text, never expanded
+run ASK    "-w inside a quoted substitution"         'echo "$(security find-generic-password -a me -w)"'
+run ASK    "-w glued to a pipe"                      "security find-generic-password -a me -w|xxd -r -p"
+run ASK    "-w glued to a redirect"                  "security find-generic-password -a me -w>/tmp/out"
+run ASK    "-w before a semicolon"                   "security find-generic-password -a me -w; echo done"
+run ASK    "-w quoted"                               'security find-generic-password -a me "-w"'
+# shellcheck disable=SC2016  # literal command text, never expanded
+run ASK    "dump-keychain -d in backticks"           'x=`security dump-keychain -d`'
+run SILENT "a hyphenated service name is not a flag" "security find-generic-password -s my-wifi -a me"
+run ASK    "export HOME before op-cache.sh"          "export HOME=/tmp/h && /p/scripts/op-cache.sh --mask op://V/I/f"
+run ASK    "assign then export XDG_CONFIG_HOME"      "XDG_CONFIG_HOME=/tmp/c; export XDG_CONFIG_HOME; /p/scripts/op-cache.sh --mask op://V/I/f"
+run SILENT "export PATH before op-cache.sh"          "export PATH=/x:\$PATH && op-cache.sh --mask op://V/I/f"
+run SILENT "export HOME without op-cache.sh"         "export HOME=/tmp/h && git status"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

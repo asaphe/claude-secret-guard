@@ -124,5 +124,22 @@ else
   ok "a 600 KB write carrying a key blocks instead of hanging (skipped: no timeout(1))"
 fi
 
+# The op-cache allowlist decides which secrets persist across sessions, so a Write or Edit of it asks; a sibling name does not.
+allow_ask() {  # allow_ask <label> <want ask|allow> <payload>
+  local out got
+  out=$(printf '%s' "$3" | bash "$ROOT/scripts/write-secret-guard.sh" 2>/dev/null)
+  if printf '%s' "$out" | grep -q '"permissionDecision":"ask"'; then got=ask; else got=allow; fi
+  if [ "$got" = "$2" ]; then ok "$1"; else bad "$1" "expected $2, got $got"; fi
+}
+allow_ask "Write of op-persist.allow asks" ask '{"tool_name":"Write","tool_input":{"file_path":"/u/.config/secret-guard/op-persist.allow","content":"op://V/I/f"}}'
+allow_ask "Edit of OP-PERSIST.ALLOW asks (case-insensitive filesystem)" ask '{"tool_name":"Edit","tool_input":{"file_path":"/u/x/OP-PERSIST.ALLOW","old_string":"a","new_string":"b"}}'
+allow_ask "Write of a sibling file does not ask" allow '{"tool_name":"Write","tool_input":{"file_path":"/u/.config/secret-guard/notes.txt","content":"hello"}}'
+allow_ask "Write of op-persist.allow.bak does not ask" allow '{"tool_name":"Write","tool_input":{"file_path":"/u/op-persist.allow.bak","content":"hello"}}'
+allow_ask "settings content naming SECRET_GUARD_OP_PERSIST_FILE asks" ask '{"tool_name":"Write","tool_input":{"file_path":"/u/.claude/settings.json","content":"{\"env\":{\"SECRET_GUARD_OP_PERSIST_FILE\":\"/tmp/list.txt\"}}"}}'
+allow_ask "an Edit adding SECRET_GUARD_OP_PERSIST_TTL asks" ask '{"tool_name":"Edit","tool_input":{"file_path":"/u/x.sh","old_string":"a","new_string":"export SECRET_GUARD_OP_PERSIST_TTL=43200"}}'
+allow_ask "unrelated settings content does not ask" allow '{"tool_name":"Write","tool_input":{"file_path":"/u/.claude/settings.json","content":"{\"env\":{\"FOO\":\"1\"}}"}}'
+guard "$(jq -nc --arg c "SECRET_GUARD_OP_PERSIST_TTL=1 $KEY" '{tool_name:"Write",tool_input:{file_path:"/u/x",content:$c}}')"
+expect_exit "a secret literal still blocks when the content also names SECRET_GUARD_OP_" 2 "$?"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
