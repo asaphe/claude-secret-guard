@@ -73,6 +73,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/op-cache-cleanup.sh",
+            "args": [],
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }

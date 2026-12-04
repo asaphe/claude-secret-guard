@@ -736,6 +736,79 @@ makes `jq` a hard dependency of that wrapper.
 directories when the session ends, so values don't sit in `/tmp`
 indefinitely.
 
+### Keychain persistence
+
+The 1Password CLI authorizes per TTY, and an agent's shell has none, so
+each `op read` in a new session can raise a fresh 1Password approval even
+while the app is unlocked. For URIs you list, `op-cache.sh` also keeps the
+value in the macOS login Keychain, so later sessions reuse it without
+calling `op`.
+
+- **Opt-in per URI.** List one exact URI per line in
+  `~/.config/secret-guard/op-persist.allow` (override the path with
+  `SECRET_GUARD_OP_PERSIST_FILE`). For a call with `--account`, the line is
+  `<account> <uri>`. A line starting `op://` never has an account, so a URI
+  containing a space is read whole. Anything not listed keeps the
+  per-session behaviour.
+- **Bounded.**
+  - An entry older than `SECRET_GUARD_OP_PERSIST_TTL` seconds is deleted
+    when next read and fetched again from 1Password.
+  - The default is 14400 (4 hours). Set it when starting a long session
+    (`SECRET_GUARD_OP_PERSIST_TTL=43200 claude`) to keep entries longer.
+  - Values above 43200 (12 hours, 1Password's own limit) are capped. `0`
+    turns persistence off.
+  - An entry dated in the future counts as expired. `--refresh` always goes
+    to 1Password and rewrites the entry.
+- **Swept.**
+  - `op-cache-cleanup.sh` runs on `SessionStart` and `Stop`. It deletes
+    every `secret-guard-op-*` entry that is past the TTL or no longer listed
+    in the allowlist. Removing a URI from the file, or the file itself,
+    revokes its entry.
+  - Entries are dated from their comment attribute, so the sweep reads no
+    secret values.
+  - Listing the Keychain costs about 0.3 s, so the sweep runs at most once
+    every `SECRET_GUARD_OP_SWEEP_EVERY_MIN` minutes (default 15; `0` means
+    every run). A pass that cannot list the Keychain is retried at the next
+    run.
+  - Uninstalling the plugin stops the sweep. Purge by hand first:
+    `security dump-keychain | sed -nE 's/.*"svce"<blob>="(secret-guard-op-[0-9a-f]+)".*/\1/p' | sort -u | while read -r s; do security delete-generic-password -s "$s" >/dev/null; done`
+- **Stored** as item `secret-guard-op-<sha256 of account and uri>`, with
+  the value hex-encoded in the password and the write time in the comment.
+  It is written through `security -i` on stdin, so the value never appears
+  in an argv. A value over 1,900 bytes does not fit one `security -i` line;
+  it is cached for the session only, and the wrapper says so. The masked
+  output and the session file are unchanged.
+- **Guarded.** These ask first:
+  - a Bash command that names a `secret-guard-op-` entry, `op-persist.allow`,
+    or a `SECRET_GUARD_OP_PERSIST_*` / `SECRET_GUARD_OP_SWEEP_*` setting;
+  - any `security find-generic-password` / `find-internet-password` with
+    `-w` or `-g`, or `security dump-keychain -d`, whatever entry it names;
+  - `op-cache.sh` run with an inline or exported `HOME` or `XDG_CONFIG_HOME`,
+    which would relocate the allowlist;
+  - a Write or Edit of `op-persist.allow`, or one whose content names
+    `SECRET_GUARD_OP_` (a `settings.json` `env` block, for example).
+
+  Outside `op-cache.sh`, those commands could print a kept secret, forge an
+  entry, or widen the list or the TTL.
+
+  The check matches command text. It misses **any command that avoids these
+  strings**, for example a glob on the list file (`op-persist.al*`), quotes
+  splitting a name (`secret-guard"-op-"…`), a name assembled at runtime, or
+  a `settings.json` `env` block setting `HOME` or `XDG_CONFIG_HOME` (the
+  relocated list must still be created as `op-persist.allow`, which asks).
+  It stops an agent widening the layer through ordinary commands, not a
+  determined one. Using the layer means accepting that residual.
+- **Trust boundary.**
+  - The item's only trusted application is `/usr/bin/security`, so any
+    process running as your user can read it through `security` without a
+    prompt. That is less protection than an item an app created for itself,
+    which prompts other callers.
+  - Time Machine snapshots of the login keychain can outlive the TTL.
+  - The per-session file under `/tmp` was already readable by the same
+    processes for the length of a turn. This layer extends that window to
+    the TTL. List only what an agent reads across many sessions.
+- Without `security` or `xxd` (non-macOS), persistence is skipped.
+
 ### Cache namespacing
 
 Caches and the duplicate-read tracker key on the Claude Code session id

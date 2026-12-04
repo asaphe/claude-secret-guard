@@ -743,8 +743,8 @@ for script in $(jq -r '.. | .command? // empty' "$PLUGIN_ROOT/hooks/hooks.json" 
   if [ "$(sed -n '3,6p' "$PLUGIN_ROOT/scripts/$script")" = "$PREAMBLE" ]; then ok; else bad "$script does not open with the shared preamble"; fi
   if sed -n '1,2p' "$PLUGIN_ROOT/scripts/$script" | grep -qv '^#'; then bad "$script runs a line before its preamble"; else ok; fi
 done
-# Six wired hooks and four stages, op-read-guard.sh in both lists.
-if [ "${checked:-0}" -eq 10 ]; then ok; else bad "control: the preamble check read ${checked:-0} scripts, not the 6 hooks and 4 stages"; fi
+# Seven wired hook entries (op-cache-cleanup.sh on both SessionStart and Stop) and four stages, op-read-guard.sh in both lists.
+if [ "${checked:-0}" -eq 11 ]; then ok; else bad "control: the preamble check read ${checked:-0} scripts, not the 7 hook entries and 4 stages"; fi
 
 echo "=== Normalization memo and gates ==="
 # shellcheck source-path=SCRIPTDIR/../scripts
