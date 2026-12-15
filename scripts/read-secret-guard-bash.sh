@@ -385,7 +385,7 @@ SCAN_DEADLINE=20
 # Tests lower it to exercise the overrun path; it can never be raised past the default.
 [[ ${SECRET_GUARD_SCAN_DEADLINE:-} =~ ^[0-9]+$ ]] && [ "$SECRET_GUARD_SCAN_DEADLINE" -lt "$SCAN_DEADLINE" ] && SCAN_DEADLINE=$SECRET_GUARD_SCAN_DEADLINE
 SG_GAP='[^[:alnum:]]*'
-SG_STEM_RE="\\.${SG_GAP}[eE]${SG_GAP}[nN]${SG_GAP}[vV]|\\.${SG_GAP}[pP]${SG_GAP}[eE]${SG_GAP}[mM]|\\.${SG_GAP}[kK]${SG_GAP}[eE]${SG_GAP}[yY]|\\.${SG_GAP}[pP]${SG_GAP}1${SG_GAP}2|\\.${SG_GAP}[pP]${SG_GAP}[fF]${SG_GAP}[xX]|\\.${SG_GAP}[sS]${SG_GAP}[sS]${SG_GAP}[hH]|[iI]${SG_GAP}[dD]${SG_GAP}_|[kK]${SG_GAP}[uU]${SG_GAP}[bB]${SG_GAP}[eE]${SG_GAP}[cC]${SG_GAP}[oO]${SG_GAP}[nN]${SG_GAP}[fF]${SG_GAP}[iI]${SG_GAP}[gG]|\\.[^/[:space:]]*[*?]|\\.kube/[^/[:space:]]*[*?]"
+SG_STEM_RE="\\.${SG_GAP}[eE]${SG_GAP}[nN]${SG_GAP}[vV]|\\.${SG_GAP}[pP]${SG_GAP}[eE]${SG_GAP}[mM]|\\.${SG_GAP}[kK]${SG_GAP}[eE]${SG_GAP}[yY]|\\.${SG_GAP}[pP]${SG_GAP}1${SG_GAP}2|\\.${SG_GAP}[pP]${SG_GAP}[fF]${SG_GAP}[xX]|\\.${SG_GAP}[sS]${SG_GAP}[sS]${SG_GAP}[hH]|[iI]${SG_GAP}[dD]${SG_GAP}_|[kK]${SG_GAP}[uU]${SG_GAP}[bB]${SG_GAP}[eE]${SG_GAP}[cC]${SG_GAP}[oO]${SG_GAP}[nN]${SG_GAP}[fF]${SG_GAP}[iI]${SG_GAP}[gG]|\\.[^/[:space:]]*[*?]|\\.[^/[:space:]]*\\[|\\.kube/[^/[:space:]]*[*?]"
 SG_DOTS_RE='\.[^[:alnum:]]*\.'
 # Every word judged below is the command's own text with only non-alphanumeric characters dropped, so where no brace can expand (no comma, no two dots), ASCII text that cannot spell a stem that way has none to flag - see README § Process launches per call.
 if [ -n "${SGA_PREPARSED:-}" ] && [ "$SECONDS" -lt "$SCAN_DEADLINE" ] && [[ $CMD != *[![:ascii:]]* ]] && { [[ $CMD != *'{'* ]] || { [[ $CMD != *,* ]] && { [[ $CMD =~ $SG_DOTS_RE ]]; [ $? -eq 1 ]; }; }; }; then [[ $CMD =~ $SG_STEM_RE ]]; [ $? -ne 1 ] || exit 0; fi  # only a clean miss clears: =~ returns 2 on a regex it cannot compile
@@ -587,7 +587,7 @@ while IFS= read -r -d '' token || { SCAN_EOF=1; false; }; do
       # shellcheck disable=SC2053  # These RHS values must be patterns to test what each path component can match.
       for ((i = 0; i < ${#GLOB_COMPONENTS[@]} - 1; i++)); do
         GLOB_COMPONENT=${GLOB_COMPONENTS[i]}
-        if [[ $GLOB_COMPONENT == .* ]] && { [[ $GLOB_COMPONENT == *\** ]] || [[ $GLOB_COMPONENT == *\?* ]]; } \
+        if [[ $GLOB_COMPONENT == .* ]] && { [[ $GLOB_COMPONENT == *\** ]] || [[ $GLOB_COMPONENT == *\?* ]] || [[ $GLOB_COMPONENT == *'['*']'* ]]; } \
             && [[ .ssh == $GLOB_COMPONENT ]]; then
           GLOB_PATH_SECRET=1
         fi
