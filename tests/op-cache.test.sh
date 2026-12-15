@@ -173,6 +173,37 @@ check "op-cache: the value is stored as hex and the write time as the comment at
   && [ "$(stat -c '%a' "$WORK/cache/secret-guard" 2>/dev/null || stat -f '%Lp' "$WORK/cache/secret-guard")" = 700 ]
 check "op-cache: persistence creates a mode-600 marker in a mode-700 directory" $? "marker=$(ls -ld "$WORK/cache/secret-guard" "$WORK/cache/secret-guard/keychain-used" 2>/dev/null)"
 
+READONLY_CACHE="$WORK/readonly-cache"
+mkdir "$READONLY_CACHE"; chmod 500 "$READONLY_CACHE"
+MARKER_URI=op://V/Marker/f
+MARKER_SVC=$(op_persist_service "" "$MARKER_URI")
+printf '%s\n' "$MARKER_URI" > "$WORK/marker.allow"
+mkdir "$WORK/fail-bin"
+cat > "$WORK/fail-bin/chmod" <<EOF
+#!/usr/bin/env bash
+for path; do :; done
+case "\$path" in "$READONLY_CACHE"/*) exit 1 ;; esac
+exec /bin/chmod "\$@"
+EOF
+chmod +x "$WORK/fail-bin/chmod"
+SESSION="cachetest-marker-failure-$$-$RANDOM"
+masked=$(PATH="$WORK/fail-bin:$WORK/bin:$PATH" CLAUDE_CODE_SESSION_ID="$SESSION" XDG_CACHE_HOME="$READONLY_CACHE" \
+  SECRET_GUARD_OP_PERSIST_FILE="$WORK/marker.allow" bash "$ROOT/scripts/op-cache.sh" --mask "$MARKER_URI" 2>"$WORK/err")
+marker_status=$?
+expect_exit "op-cache: marker failure after a Keychain write still succeeds" 0 "$marker_status"
+if [[ "$masked" == *"[MASKED]"* ]] && [[ "$masked" != *"$FIXTURE"* ]]; then
+  ok "op-cache: marker failure still prints masked output"
+else
+  bad "op-cache: marker failure still prints masked output" "stdout was: $masked"
+fi
+if grep -Fq "$READONLY_CACHE/secret-guard/keychain-used" "$WORK/err"; then
+  ok "op-cache: marker failure warning names the marker path"
+else
+  bad "op-cache: marker failure warning names the marker path" "stderr was: $(cat "$WORK/err")"
+fi
+PATH="$WORK/bin:$PATH" op_persist_delete "$MARKER_SVC"
+chmod 700 "$READONLY_CACHE"
+
 : > "$WORK/op-calls"
 persist_run op://V/Other/f >/dev/null; persist_run op://V/Other/f >/dev/null
 [ "$(op_calls)" = 2 ] && [ "$(entries)" = 1 ]

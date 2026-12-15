@@ -783,8 +783,8 @@ calling `op`.
     or a `SECRET_GUARD_OP_PERSIST_*` / `SECRET_GUARD_OP_SWEEP_*` setting;
   - any `security find-generic-password` / `find-internet-password` with
     `-w` or `-g`, or `security dump-keychain -d`, whatever entry it names;
-  - `op-cache.sh` run with an inline or exported `HOME` or `XDG_CONFIG_HOME`,
-    which would relocate the allowlist;
+  - `op-cache.sh` run with an inline or exported `HOME`, `XDG_CONFIG_HOME` or
+    `XDG_CACHE_HOME`, which would relocate the allowlist or the sweep marker;
   - a Write or Edit of `op-persist.allow`, or one whose content names
     `SECRET_GUARD_OP_` (a `settings.json` `env` block, for example).
 
@@ -794,7 +794,8 @@ calling `op`.
   The check matches command text. It misses **any command that avoids these
   strings**, for example a glob on the list file (`op-persist.al*`), quotes
   splitting a name (`secret-guard"-op-"…`), a name assembled at runtime, or
-  a `settings.json` `env` block setting `HOME` or `XDG_CONFIG_HOME` (the
+  a `settings.json` `env` block setting `HOME`, `XDG_CONFIG_HOME` or
+  `XDG_CACHE_HOME` (the
   relocated list must still be created as `op-persist.allow`, which asks).
   It stops an agent widening the layer through ordinary commands, not a
   determined one. Using the layer means accepting that residual.

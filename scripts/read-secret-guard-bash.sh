@@ -47,13 +47,13 @@ ask() {
 # see README § Keychain persistence — a command naming the layer's entries, allowlist or settings could read, forge or widen it outside op-cache.sh.
 _sg_nc=""; shopt -q nocasematch && _sg_nc=1; shopt -s nocasematch
 _sg_kc_reveal="find-(generic|internet)-password([^;&|]*[[:space:]])?[\"']?-[a-z]*[wg][a-z]*([^a-z-]|\$)|dump-keychain([^;&|]*[[:space:]])?[\"']?-[a-z]*d[a-z]*([^a-z-]|\$)"
-_sg_relocate='(^|[[:space:];&|(])(HOME|XDG_CONFIG_HOME)=[^[:space:]]*[[:space:]]([^;&|]*[[:space:]])?[^[:space:];&|]*op-cache\.sh'
-_sg_export='(^|[[:space:];&|(])export[[:space:]]+([^;&|]*[[:space:]])?(HOME|XDG_CONFIG_HOME)([=[:space:];&|]|$)'
+_sg_relocate='(^|[[:space:];&|(])(HOME|XDG_CONFIG_HOME|XDG_CACHE_HOME)=[^[:space:]]*[[:space:]]([^;&|]*[[:space:]])?[^[:space:];&|]*op-cache\.sh'
+_sg_export='(^|[[:space:];&|(])export[[:space:]]+([^;&|]*[[:space:]])?(HOME|XDG_CONFIG_HOME|XDG_CACHE_HOME)([=[:space:];&|]|$)'
 if [[ $CMD == *secret-guard-op-* || $CMD == *op-persist.allow* || $CMD == *SECRET_GUARD_OP_PERSIST_* || $CMD == *SECRET_GUARD_OP_SWEEP_* ]] \
    || { [[ $CMD == *security* ]] && [[ $CMD =~ $_sg_kc_reveal ]]; } || [[ $CMD =~ $_sg_relocate ]] \
    || { [[ $CMD == *op-cache.sh* ]] && [[ $CMD =~ $_sg_export ]]; }; then
   [ -n "$_sg_nc" ] || shopt -u nocasematch
-  ask "READ-SECRET GUARD: this command reaches the op-cache Keychain layer: it names a secret-guard-op-* entry, the op-persist.allow list or a SECRET_GUARD_OP_* setting, prints a Keychain secret with security (-w, -g or dump-keychain -d), or runs op-cache.sh with a relocated HOME or XDG_CONFIG_HOME. That can put a kept secret in the transcript, forge an entry, or widen which secrets are kept across sessions. Approve only if you meant to." "ask:persist-layer"
+  ask "READ-SECRET GUARD: this command reaches the op-cache Keychain layer: it names a secret-guard-op-* entry, the op-persist.allow list or a SECRET_GUARD_OP_* setting, prints a Keychain secret with security (-w, -g or dump-keychain -d), or runs op-cache.sh with a relocated HOME, XDG_CONFIG_HOME or XDG_CACHE_HOME. That can put a kept secret in the transcript, forge an entry, or widen which secrets are kept across sessions. Approve only if you meant to." "ask:persist-layer"
 fi
 [ -n "$_sg_nc" ] || shopt -u nocasematch
 
@@ -575,8 +575,13 @@ while IFS= read -r -d '' token || { SCAN_EOF=1; false; }; do
       STEM=${alt//\*/}; STEM=${STEM//\?/}
       # Only the text after the last = names a file: an assignment, a URL query or a flag value.
       GLOB_BASE=${alt##*=}; GLOB_BASE=${GLOB_BASE%"${GLOB_BASE##*[!/]}"}; GLOB_BASE=${GLOB_BASE##*/}
-      if [[ $STEM =~ $RE_KEY_PATH ]] || { [[ ! $GLOB_BASE =~ $RE_NOT_PATH ]] && [[ ! $GLOB_BASE =~ $RE_QUERY_EXPR ]] \
-           && [[ $GLOB_BASE =~ $RE_GLOB_SECRET ]]; }; then
+      GLOB_QUERY_SECRET=0
+      if [[ $GLOB_BASE =~ $RE_QUERY_EXPR ]] && [[ $GLOB_BASE =~ ^[^[]*\] ]] && [[ $GLOB_BASE != *'['* ]] && [[ $GLOB_BASE != *'|'* ]]; then
+        GLOB_QUERY_TAIL=${GLOB_BASE##*]}
+        [[ $GLOB_QUERY_TAIL =~ $RE_GLOB_SECRET ]] && GLOB_QUERY_SECRET=1
+      fi
+      if [[ $STEM =~ $RE_KEY_PATH ]] || { [[ ! $GLOB_BASE =~ $RE_NOT_PATH ]] \
+           && { { [[ ! $GLOB_BASE =~ $RE_QUERY_EXPR ]] && [[ $GLOB_BASE =~ $RE_GLOB_SECRET ]]; } || [ "$GLOB_QUERY_SECRET" -eq 1 ]; }; }; then
         ask_read "$token" "an unresolved wildcard that could match a secret file; $(describe_glob "$token")" "ask:wildcard"
       fi
       continue

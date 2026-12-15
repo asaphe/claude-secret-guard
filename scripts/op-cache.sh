@@ -111,10 +111,10 @@ if [ "$persist" -eq 1 ]; then
       | security -i >/dev/null 2>&1; then
       marker=$(op_persist_marker)
       if [ ! -e "$marker" ]; then
-        mkdir -p "${marker%/*}"
-        chmod 700 "${marker%/*}"
-        (umask 077; : > "$marker")
-        chmod 600 "$marker"
+        if ! { mkdir -p "${marker%/*}" && chmod 700 "${marker%/*}" \
+          && (umask 077; : > "$marker") && chmod 600 "$marker"; }; then
+          echo "op-cache: could not create persistence marker $marker; continuing with the session cache" >&2
+        fi
       fi
     else
       echo "op-cache: could not persist $URI to the Keychain; the next session reads 1Password again" >&2

@@ -132,6 +132,9 @@ allow_ask() {  # allow_ask <label> <want ask|allow> <payload>
   if [ "$got" = "$2" ]; then ok "$1"; else bad "$1" "expected $2, got $got"; fi
 }
 allow_ask "Write of op-persist.allow asks" ask '{"tool_name":"Write","tool_input":{"file_path":"/u/.config/secret-guard/op-persist.allow","content":"op://V/I/f"}}'
+allow_ask "empty Write of op-persist.allow asks" ask '{"tool_name":"Write","tool_input":{"file_path":"/u/.config/secret-guard/op-persist.allow","content":""}}'
+allow_ask "Edit with empty new_string of op-persist.allow asks" ask '{"tool_name":"Edit","tool_input":{"file_path":"/u/.config/secret-guard/op-persist.allow","old_string":"entry","new_string":""}}'
+allow_ask "empty Write of notes.txt allows" allow '{"tool_name":"Write","tool_input":{"file_path":"/u/notes.txt","content":""}}'
 guard "$(jq -nc --arg s "$KEY" '{tool_name:"Write",tool_input:{file_path:"/u/.config/secret-guard/op-persist.allow",content:$s}}')"
 expect_exit "Write: a generated aws-access-key in op-persist.allow blocks" 2 "$?"
 allow_ask "Edit of OP-PERSIST.ALLOW asks (case-insensitive filesystem)" ask '{"tool_name":"Edit","tool_input":{"file_path":"/u/x/OP-PERSIST.ALLOW","old_string":"a","new_string":"b"}}'
