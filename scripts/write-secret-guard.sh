@@ -27,12 +27,6 @@ fi
 
 # see README § Keychain persistence — an edit to the allowlist decides which secrets are kept across sessions.
 TARGET=$(printf '%s' "$INPUT" | jq -r '[.tool_input.file_path, .tool_input.notebook_path] | map(select(. != null)) | .[0] // empty' 2>/dev/null)
-case "$(printf '%s' "${TARGET##*/}" | tr '[:upper:]' '[:lower:]')" in
-  op-persist.allow)
-    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"WRITE-SECRET GUARD: this edits op-persist.allow, the list of 1Password secrets op-cache.sh keeps in the Keychain across sessions. Approve only if you chose the secrets being added."}}'
-    exit 0 ;;
-esac
-
 CONTENT=""
 # Assigns CONTENT rather than echoing it: called as CONTENT=$(...), the exit below would end only the substitution's subshell and leave an empty CONTENT reading as "nothing to inspect".
 extract_or_block() {
@@ -68,6 +62,11 @@ fi
 # see README § Keychain persistence — content setting SECRET_GUARD_OP_* (a settings.json env block) can relocate the allowlist or widen the TTL.
 if printf '%s' "$CONTENT" | grep -qi 'SECRET_GUARD_OP_'; then
   printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"WRITE-SECRET GUARD: this content names a SECRET_GUARD_OP_* setting, which can point op-cache.sh at a different allowlist or keep secrets longer. Approve only if you meant to change those settings."}}'
+  exit 0
+fi
+
+if [ "$(printf '%s' "${TARGET##*/}" | tr '[:upper:]' '[:lower:]')" = op-persist.allow ]; then
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"WRITE-SECRET GUARD: this edits op-persist.allow, the list of 1Password secrets op-cache.sh keeps in the Keychain across sessions. Approve only if you chose the secrets being added."}}'
   exit 0
 fi
 

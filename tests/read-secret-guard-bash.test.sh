@@ -53,6 +53,10 @@ run ASK "glued redirect before an ssh key"    "cat<id_rsa"
 run ASK "glued redirect before a kubeconfig"  "cat<kubeconfig"
 run ASK "glued redirect under grep"           "grep NEEDLE<$KEY"
 run SILENT "glued redirect, ordinary file"    "cat<README.md"
+run ASK "unopened bracket before pem extension" "cat server].pem"
+run ASK "unopened bracket before live env suffix" "cat 'a]b.env'"
+run SILENT "opened bracket query remains silent" "jq -r 'Contents[].Key' file.json"
+run SILENT "pipe query remains silent" "jq -r 'to_entries[]|select(.key)' file.json"
 
 # --- grep is gated whether or not it recurses: -r decides how many files are read, not whether one is a key ---
 run ASK "non-recursive -f names a pem"        "grep -f $PEM ."
@@ -526,6 +530,18 @@ if HOOK_DIAG_ASK_LOG="$WORK" decide 'cat *.pem' | grep -qx ASK; then
 else
   printf 'FAIL ask log changed the permission verdict\n'; fail=$((fail + 1))
 fi
+mkdir -p "$WORK/home"
+jq -nc '{tool_input:{command:"cat .env"}}' | env -u HOOK_DIAG_ASK_LOG HOME="$WORK/home" bash "$GUARD" >"$WORK/out" 2>/dev/null
+if [ -z "$(find "$WORK/home" -type f -print -quit)" ]; then
+  printf 'ok   asks do not create a default diagnostic log\n'; pass=$((pass + 1))
+else
+  printf 'FAIL an ask created a default diagnostic log\n'; fail=$((fail + 1))
+fi
+if [ -s "$HOOK_DIAG_ASK_LOG" ]; then
+  printf 'ok   an explicitly configured ask log receives a record\n'; pass=$((pass + 1))
+else
+  printf 'FAIL the configured ask log did not receive a record\n'; fail=$((fail + 1))
+fi
 printf 'not json' | bash "$GUARD" >"$WORK/out" 2>"$WORK/err"
 if [ "$?" -eq 2 ] && grep -q 'cannot read the hook payload' "$WORK/err"; then
   printf 'ok   unparsable input fails closed\n'; pass=$((pass + 1))
@@ -597,10 +613,10 @@ else
   printf 'FAIL non-UUID session asks without writing the default log\n'; fail=$((fail + 1))
 fi
 out=$(ask_payload 123e4567-e89b-12d3-a456-426614174000 | env -u HOOK_DIAG_ASK_LOG HOME="$LOGHOME" bash "$GUARD" 2>/dev/null)
-if grep -q '"permissionDecision":[[:space:]]*"ask"' <<<"$out" && [ "$(grep -c '^---$' "$LOGHOME/.claude/local/hook-ask-decisions.log" 2>/dev/null)" = 1 ]; then
-  printf 'ok   UUID session writes one default-log record\n'; pass=$((pass + 1))
+if grep -q '"permissionDecision":[[:space:]]*"ask"' <<<"$out" && [ -z "$(find "$LOGHOME" -type f -print -quit)" ]; then
+  printf 'ok   UUID session asks without writing a default log\n'; pass=$((pass + 1))
 else
-  printf 'FAIL UUID session writes one default-log record\n'; fail=$((fail + 1))
+  printf 'FAIL UUID session asks without writing a default log\n'; fail=$((fail + 1))
 fi
 ask_payload probe | HOOK_DIAG_ASK_LOG="$LOGHOME/explicit.log" HOME="$LOGHOME" bash "$GUARD" >/dev/null 2>&1
 if grep -q '^session=probe$' "$LOGHOME/explicit.log" 2>/dev/null; then

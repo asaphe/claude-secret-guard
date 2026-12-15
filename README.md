@@ -431,15 +431,13 @@ Expansion happens only on the ask path, so an ordinary command pays
 nothing for it, and it carries **filenames only** — putting contents in
 the prompt would hand over exactly what the prompt exists to withhold.
 
-Each Bash reader ask appends a diagnostic record with `ts`, `hook`,
-`session`, `decision` and the complete command flattened to one line.
-The default log is `${HOME}/.claude/local/hook-ask-decisions.log`;
-`HOOK_DIAG_ASK_LOG` overrides it for tests or other collectors; records from a non-UUID `session_id` are written
-only when `HOOK_DIAG_ASK_LOG` is set. Decision
-classes are `ask:literal`, `ask:wildcard` and `ask:inspection` (reserved
-tokenizer bytes). Logging failure leaves the
-permission decision intact. The log contains command text, so keep it
-private as you would a transcript.
+Bash reader asks are not logged unless `HOOK_DIAG_ASK_LOG` is set to a
+non-empty path. When enabled, each record has `ts`, `hook`, `session`,
+`decision` and the complete command flattened to one line. Decision classes
+are `ask:literal`, `ask:wildcard`, `ask:inspection`, `ask:persist-layer`,
+`ask:deadline` and `ask:aborted`. Logging failure leaves the permission
+decision intact. The log contains command text, so keep it private as you
+would a transcript.
 
 ### Why a negated find predicate is exempt
 
@@ -764,8 +762,10 @@ calling `op`.
     every `secret-guard-op-*` entry that is past the TTL or no longer listed
     in the allowlist. Removing a URI from the file, or the file itself,
     revokes its entry.
-  - Entries are dated from their comment attribute, so the sweep reads no
-    secret values.
+  - The first persisted entry creates a mode-600 marker under
+    `${XDG_CACHE_HOME:-$HOME/.cache}/secret-guard`; cleanup skips Keychain
+    listing until that marker exists. Entries are dated from their comment
+    attribute, so the sweep reads no secret values.
   - Listing the Keychain costs about 0.3 s, so the sweep runs at most once
     every `SECRET_GUARD_OP_SWEEP_EVERY_MIN` minutes (default 15; `0` means
     every run). A pass that cannot list the Keychain is retried at the next

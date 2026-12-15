@@ -6,6 +6,7 @@ OP_PERSIST_TTL_MAX=43200
 OP_PERSIST_HEX_MAX=3800
 
 op_persist_file() { printf '%s' "${SECRET_GUARD_OP_PERSIST_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/secret-guard/op-persist.allow}"; }
+op_persist_marker() { printf '%s/secret-guard/keychain-used' "${XDG_CACHE_HOME:-$HOME/.cache}"; }
 
 # Empty when persistence is off: a non-integer or zero TTL disables it rather than guessing; above the cap it is the cap.
 op_persist_ttl() {

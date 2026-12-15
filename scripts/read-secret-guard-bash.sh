@@ -28,16 +28,11 @@ SGA_DIR=${BASH_SOURCE[0]%/*}; [ "$SGA_DIR" != "${BASH_SOURCE[0]}" ] || SGA_DIR=.
 
 ask() {
   local log session flat
-  log=${HOOK_DIAG_ASK_LOG:-${HOME}/.claude/local/hook-ask-decisions.log}
-  session=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' | tr -dc 'A-Za-z0-9-')
-  # Hand-built probe payloads (non-UUID session) must not pollute the shared default log.
-  if [ -z "${HOOK_DIAG_ASK_LOG:-}" ] && [[ ! $session =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-    log=
-  fi
-  # shellcheck disable=SC2030,SC2031  # tr, not ${CMD//$'\n'/ } (~50 s on bash 3.2 for 37 KB); C by export, as lastpipe restores a LC_ALL=C prefix here
-  flat=$(export LC_ALL=C; printf '%s' "$CMD" | tr '\r\n' '  ')
+  log=${HOOK_DIAG_ASK_LOG:-}
   # Diagnostics must never replace the permission decision when the log is unwritable.
-  { [ -n "$log" ] && mkdir -p "$(dirname "$log")" && (
+  # shellcheck disable=SC2030,SC2031  # tr, not ${CMD//$'\n'/ } (~50 s on bash 3.2 for 37 KB); C by export, as lastpipe restores a LC_ALL=C prefix here
+  { [ -n "$log" ] && session=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' | tr -dc 'A-Za-z0-9-') \
+    && flat=$(export LC_ALL=C; printf '%s' "$CMD" | tr '\r\n' '  ') && mkdir -p "$(dirname "$log")" && (
     umask 077
     printf '%s\n' '---' "ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'hook=read-secret-guard-bash' \
       "session=$session" "decision=${2:-ask:literal}" "cmd=$flat" >>"$log"
@@ -587,7 +582,20 @@ while IFS= read -r -d '' token || { SCAN_EOF=1; false; }; do
       continue
     fi
     # see README § Which literal names are asked about
-    [[ $BASENAME =~ $RE_QUERY_EXPR ]] && [[ ! $alt =~ $RE_KEY_PATH ]] && continue
+    if [[ $BASENAME =~ $RE_QUERY_EXPR ]] && [[ ! $alt =~ $RE_KEY_PATH ]]; then
+      if [[ $BASENAME =~ ^[^[]*\] ]] && [[ $BASENAME != *'['* ]] && [[ $BASENAME != *'|'* ]]; then
+        QUERY_TAIL=${BASENAME##*]}
+        if [[ $QUERY_TAIL =~ \.(pem|key|p12|pfx)$ ]]; then
+          ask_read "$token" "it looks like a private key or kubeconfig"
+        elif [[ $QUERY_TAIL =~ \.env(\..+)?$ ]] && [[ ! $QUERY_TAIL =~ \.(example|sample|template|dist)$ ]]; then
+          ask_read "$token" "it looks like a live env file, which usually holds secrets"
+        else
+          continue
+        fi
+      else
+        continue
+      fi
+    fi
     if [[ $BASENAME =~ $RE_ENV ]] && [[ ! $BASENAME =~ $RE_ENV_SAMPLE ]]; then
       ask_read "$token" "it looks like a live env file, which usually holds secrets"
     fi

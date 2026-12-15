@@ -37,7 +37,7 @@ ask() {
 
 # .env / .env.<suffix>, excluding placeholder variants
 if printf '%s\n' "$BASENAME" | grep -qE '^\.env(\..+)?$' \
-   && ! printf '%s\n' "$BASENAME" | grep -qE '^\.env\.(example|sample|template)$'; then
+   && ! printf '%s\n' "$BASENAME" | grep -qE '^\.env(\.[^/]+)?\.(example|sample|template|dist)$'; then
   ask "READ-SECRET GUARD: $BASENAME looks like a live env file — confirm before its contents enter context/transcript."
 fi
 
