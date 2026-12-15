@@ -335,9 +335,12 @@ segment rules:
 - A `.ssh` or `.kube/config` component anywhere in the word still asks,
   whatever the last component is.
 - A directory component beginning with `.` that contains a wildcard and
-  can match `.ssh` asks (for example, `~/.s?h/*`). A literal or wildcarded
+  can match `.ssh` asks (for example, `~/.s?h/*` or `~/.[s]sh/*`); a
+  `[..]` class counts as a wildcard here. A literal or wildcarded
   `.kube` component asks when the next and last component can match
   `config` (for example, `~/.kub?/conf*` or `.kube/*`).
+- A word with only a bracket class and no `*` or `?` (for example,
+  `cat .[e]nv`) is not judged as a glob.
 
 A quoted path with spaces is still a path: `cat "/My Drive/keys/*.pem"`
 asks.
