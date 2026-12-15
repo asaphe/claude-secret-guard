@@ -334,6 +334,10 @@ segment rules:
   directory before it does not count: `cat "a|b"/*.pem` asks.
 - A `.ssh` or `.kube/config` component anywhere in the word still asks,
   whatever the last component is.
+- A directory component beginning with `.` that contains a wildcard and
+  can match `.ssh` asks (for example, `~/.s?h/*`). A literal or wildcarded
+  `.kube` component asks when the next and last component can match
+  `config` (for example, `~/.kub?/conf*` or `.kube/*`).
 
 A quoted path with spaces is still a path: `cat "/My Drive/keys/*.pem"`
 asks.
@@ -395,8 +399,9 @@ A heredoc consumed by `python`/`python3` (including versioned Python),
 `node`, `perl` or `ruby` is checked for literal secret names, with
 wildcard tokens ignored. The same applies when `cat` or `tee` writes a
 file and a later interpreter command names that destination or its
-basename, including after a `cd`. A following shell, `source` or `eval`
-keeps the file body on the strict path. An unquoted body containing a
+basename, including after a `cd`. A following shell, `source` or `eval`,
+or a later command running the file by any path (such as `/tmp/x.sh` or
+`x.sh`), keeps the file body on the strict path. An unquoted body containing a
 shell substitution, an unterminated body, an unknown consumer or an
 unrelated interpreter also stays strict. The surrounding shell command
 retains its usual checks, and literal secret-name checks inside an
