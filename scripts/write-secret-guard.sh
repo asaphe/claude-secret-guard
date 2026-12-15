@@ -47,8 +47,6 @@ case "$(printf '%s' "$TOOL" | tr '[:upper:]' '[:lower:]')" in
   *) extract_or_block '[.tool_input | .. | strings] | join("\n")' ;;
 esac
 
-[ -z "$CONTENT" ] && exit 0
-
 # No generator bail-out here: file content naming the generator never means the generator produced it. See README § The generator.
 if printf '%s\n' "$CONTENT" | grep -qE -- "$SECRET_PATTERN"; then
   if fixture_exempt "$CONTENT"; then
