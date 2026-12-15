@@ -107,8 +107,18 @@ if [ "$persist" -eq 1 ]; then
     echo "op-cache: $URI is too large to persist (over $((OP_PERSIST_HEX_MAX / 2)) bytes); cached for this session only" >&2
   else
     # The write time goes in the comment attribute (-j), so the sweep can date an entry without reading its value.
-    printf 'add-generic-password -U -s "%s" -a "%s" -j "%s" -w "%s"\n' "$KC_SERVICE" "$USER" "$(date +%s)" "$hex" \
-      | security -i >/dev/null 2>&1 || echo "op-cache: could not persist $URI to the Keychain; the next session reads 1Password again" >&2
+    if printf 'add-generic-password -U -s "%s" -a "%s" -j "%s" -w "%s"\n' "$KC_SERVICE" "$USER" "$(date +%s)" "$hex" \
+      | security -i >/dev/null 2>&1; then
+      marker=$(op_persist_marker)
+      if [ ! -e "$marker" ]; then
+        mkdir -p "${marker%/*}"
+        chmod 700 "${marker%/*}"
+        (umask 077; : > "$marker")
+        chmod 600 "$marker"
+      fi
+    else
+      echo "op-cache: could not persist $URI to the Keychain; the next session reads 1Password again" >&2
+    fi
   fi
 fi
 emit

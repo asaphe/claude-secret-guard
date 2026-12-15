@@ -121,6 +121,7 @@ done
 mkdir -p "$WORK/kc"
 cat > "$WORK/bin/security" <<EOF
 #!/usr/bin/env bash
+printf '%s\\n' "\$*" >> "$WORK/security-calls"
 case "\$1" in
   find-generic-password)
     shift; w=""; while [ \$# -gt 0 ]; do case "\$1" in -s) s=\$2; shift ;; -w) w=1 ;; esac; shift; done
@@ -145,7 +146,7 @@ printf 'op://V/Persist/f\n' > "$WORK/persist.allow"
 
 persist_run() {  # persist_run <uri> [extra args...]; one fresh session per call, prints the cached value
   local s="cachetest-kc-$$-$RANDOM" uri="$1"; shift
-  PATH="$WORK/bin:$PATH" CLAUDE_CODE_SESSION_ID="$s" SECRET_GUARD_OP_PERSIST_FILE="$WORK/persist.allow" \
+  PATH="$WORK/bin:$PATH" CLAUDE_CODE_SESSION_ID="$s" XDG_CACHE_HOME="$WORK/cache" SECRET_GUARD_OP_PERSIST_FILE="$WORK/persist.allow" \
     bash "$ROOT/scripts/op-cache.sh" "$@" --mask "$uri" >/dev/null 2>"$WORK/err" || return $?
   cat "/tmp/op-cache-$s/"* 2>/dev/null
   rm -rf "/tmp/op-cache-$s"
@@ -155,7 +156,7 @@ entries() { find "$WORK/kc" -type f ! -name '*.icmt' | wc -l | tr -d ' '; }
 check() {  # check <label> <condition-exit-status> <detail>
   if [ "$2" -eq 0 ]; then ok "$1"; else bad "$1" "$3"; fi
 }
-# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/..
 source "$ROOT/scripts/op-persist.sh"
 SVC=$(op_persist_service "" op://V/Persist/f)
 HEX=$(printf '%s' "$FIXTURE" | xxd -p | tr -d '\n')
@@ -167,6 +168,10 @@ v1=$(persist_run op://V/Persist/f); v2=$(persist_run op://V/Persist/f)
 check "op-cache: an allowlisted URI is served from the Keychain in a second session" $? "op calls=$(op_calls) v1=$v1 v2=$v2"
 [ "$(cat "$WORK/kc/$SVC")" = "$HEX" ] && [[ "$(cat "$WORK/kc/$SVC.icmt")" =~ ^[0-9]+$ ]]
 check "op-cache: the value is stored as hex and the write time as the comment attribute" $? "value=$(cat "$WORK/kc/$SVC") icmt=$(cat "$WORK/kc/$SVC.icmt")"
+[ -f "$WORK/cache/secret-guard/keychain-used" ] \
+  && [ "$(stat -c '%a' "$WORK/cache/secret-guard/keychain-used" 2>/dev/null || stat -f '%Lp' "$WORK/cache/secret-guard/keychain-used")" = 600 ] \
+  && [ "$(stat -c '%a' "$WORK/cache/secret-guard" 2>/dev/null || stat -f '%Lp' "$WORK/cache/secret-guard")" = 700 ]
+check "op-cache: persistence creates a mode-600 marker in a mode-700 directory" $? "marker=$(ls -ld "$WORK/cache/secret-guard" "$WORK/cache/secret-guard/keychain-used" 2>/dev/null)"
 
 : > "$WORK/op-calls"
 persist_run op://V/Other/f >/dev/null; persist_run op://V/Other/f >/dev/null
@@ -234,9 +239,24 @@ sweep() {  # sweep <every-min>
   printf '{"session_id":"cachetest-sweep-%s"}' "$$" | PATH="$WORK/bin:$PATH" XDG_CACHE_HOME="$WORK/cache" \
     SECRET_GUARD_OP_PERSIST_FILE="$WORK/persist.allow" SECRET_GUARD_OP_SWEEP_EVERY_MIN="$1" bash "$ROOT/scripts/op-cache-cleanup.sh" 2>"$WORK/err"
 }
+# The Keychain is untouched until persistence has actually been used.
+rm -f "$WORK/cache/secret-guard/keychain-used"; mv "$WORK/persist.allow" "$WORK/persist.allow.hold"
+: > "$WORK/security-calls"; sweep 0
+[ ! -s "$WORK/security-calls" ]
+check "cleanup: no marker and no allowlist skips every security command" $? "calls=$(cat "$WORK/security-calls")"
+mv "$WORK/persist.allow.hold" "$WORK/persist.allow"; : > "$WORK/security-calls"; sweep 0
+grep -qx 'dump-keychain' "$WORK/security-calls"
+check "cleanup: an allowlist without a marker still sweeps entries an earlier release wrote" $? "calls=$(cat "$WORK/security-calls")"
+rm -f "$WORK/cache/secret-guard/keychain-sweep.stamp"
+mkdir -p "$WORK/cache/secret-guard"; chmod 700 "$WORK/cache/secret-guard"; (umask 077; : > "$WORK/cache/secret-guard/keychain-used")
+: > "$WORK/security-calls"; sweep 0
+grep -qx 'dump-keychain' "$WORK/security-calls"
+check "cleanup: marker allows a Keychain dump" $? "calls=$(cat "$WORK/security-calls")"
+rm -f "$WORK/cache/secret-guard/keychain-sweep.stamp"
+
 put() { printf '%s' "$HEX" > "$WORK/kc/$1"; printf '%s' "$2" > "$WORK/kc/$1.icmt"; }  # put <service> <stamp>
 seed() { put "$SVC_FRESH" "$NOW"; put "$SVC_OLD" 1000; put "$SVC_SPACE" "$NOW"; put "$SVC_FUTURE" "$((NOW + 315360000))"; put "$SVC_GONE" "$NOW"; }
-rm -rf "$WORK/cache"; seed; sweep 15
+rm -f "$WORK/cache/secret-guard/keychain-sweep.stamp"; seed; sweep 15
 [ -f "$WORK/kc/$SVC_FRESH" ] && [ -f "$WORK/kc/$SVC_SPACE" ] && [ ! -e "$WORK/kc/$SVC_OLD" ] && [ ! -e "$WORK/kc/$SVC_FUTURE" ] && [ ! -e "$WORK/kc/$SVC_GONE" ]
 check "cleanup: the sweep keeps fresh allowlisted entries (a URI with a space included) and deletes expired, future-stamped and de-listed ones" $? "left: $(ls "$WORK/kc")"
 seed; sweep 15
@@ -258,7 +278,7 @@ mv "$WORK/persist.allow" "$WORK/persist.allow.off"; seed; sweep 0
 [ "$(entries)" = 0 ]
 check "cleanup: a removed allowlist file sweeps every entry away" $? "left: $(ls "$WORK/kc")"
 # A listing that fails leaves no stamp, so the next Stop retries instead of waiting out the window.
-rm -rf "$WORK/cache"; printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/security"; sweep 15
+rm -f "$WORK/cache/secret-guard/keychain-sweep.stamp"; printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/security"; sweep 15
 [ ! -e "$WORK/cache/secret-guard/keychain-sweep.stamp" ]
 check "cleanup: a failed Keychain listing does not stamp the sweep" $? "stamp written"
 

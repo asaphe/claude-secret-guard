@@ -747,7 +747,7 @@ done
 if [ "${checked:-0}" -eq 11 ]; then ok; else bad "control: the preamble check read ${checked:-0} scripts, not the 7 hook entries and 4 stages"; fi
 
 echo "=== Normalization memo and gates ==="
-# shellcheck source-path=SCRIPTDIR/../scripts
+# shellcheck source-path=SCRIPTDIR/..
 . "$PLUGIN_ROOT/scripts/strip-cmd.sh"
 for text in $'op "read" x\n\n' 'o\p read' "\$'op' read" ''; do
   fresh=$(normalize_cmd "$text"; printf x)
@@ -1102,6 +1102,16 @@ if [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <"$OUT")" = "ask
 jq -n '{tool_name:"Read", tool_input:{file_path:"/repo/.env.example"}}' \
   | "$COPY/scripts/read-secret-guard.sh" >"$OUT" 2>"$ERR"
 if [ -s "$OUT" ]; then bad ".env.example must stay readable without an ask"; else ok; fi
+for path in .env.dist .env.development.local.example; do
+  jq -nc --arg p "/repo/$path" '{tool_name:"Read", tool_input:{file_path:$p}}' \
+    | "$COPY/scripts/read-secret-guard.sh" >"$OUT" 2>"$ERR"
+  if [ ! -s "$OUT" ]; then ok; else bad "$path must stay readable without an ask"; fi
+done
+for path in .env.example.local .env; do
+  jq -nc --arg p "/repo/$path" '{tool_name:"Read", tool_input:{file_path:$p}}' \
+    | "$COPY/scripts/read-secret-guard.sh" >"$OUT" 2>"$ERR"
+  if [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <"$OUT")" = ask ]; then ok; else bad "$path must ask"; fi
+done
 
 authority_guard "$COPY" "cat /home/u/.env"
 if [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <"$OUT")" = "ask" ]; then ok; else bad "the chain did not surface the read-guard ask"; fi

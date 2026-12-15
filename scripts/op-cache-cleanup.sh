@@ -27,6 +27,8 @@ sweep_keychain() {
   command -v security >/dev/null 2>&1 || return 0
   # shellcheck source-path=SCRIPTDIR
   source "$(dirname "${BASH_SOURCE[0]}")/op-persist.sh" || return 0
+  # The allowlist alone also sweeps, so entries a release without the marker wrote are still revoked and expired.
+  [ -f "$(op_persist_marker)" ] || [ -f "$(op_persist_file)" ] || return 0
   local stamp every line svc icmt dump keep=" "
   stamp="${XDG_CACHE_HOME:-$HOME/.cache}/secret-guard/keychain-sweep.stamp"
   every="${SECRET_GUARD_OP_SWEEP_EVERY_MIN:-15}"
