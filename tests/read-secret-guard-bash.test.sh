@@ -61,9 +61,6 @@ run ASK "glob after unopened bracket before live env suffix" "cat a]*.env"
 run SILENT "opened bracket query remains silent" "jq -r 'Contents[].Key' file.json"
 run SILENT "opened bracket wildcard query remains silent" "jq '.items[*].env[*]' file.json"
 run SILENT "pipe query remains silent" "jq -r 'to_entries[]|select(.key)' file.json"
-run ASK "inline XDG_CACHE_HOME relocation with op-cache asks" "XDG_CACHE_HOME=/x bash scripts/op-cache.sh op://V/I/f"
-run ASK "exported XDG_CACHE_HOME relocation with op-cache asks" "export XDG_CACHE_HOME=/x; bash scripts/op-cache.sh op://V/I/f"
-run SILENT "XDG_CACHE_HOME on an ordinary command stays silent" "XDG_CACHE_HOME=/x ls"
 
 # --- grep is gated whether or not it recurses: -r decides how many files are read, not whether one is a key ---
 run ASK "non-recursive -f names a pem"        "grep -f $PEM ."
@@ -554,18 +551,18 @@ LOG_CMD="cat .env.prod${NL}# ts=forged${NL}---${NL}hook=forged"
 jq -nc --arg c "$LOG_CMD" '{session_id:"probe-123!",tool_input:{command:$c}}' | bash "$GUARD" >"$WORK/out"
 EXPECTED_LOG=$(printf '%s\n' '---' 'hook=read-secret-guard-bash' 'session=probe-123' 'decision=ask:literal' 'cmd=cat .env.prod # ts=forged --- hook=forged')
 if [ "$(sed '2d' "$HOOK_DIAG_ASK_LOG")" = "$EXPECTED_LOG" ] \
-  && sed -n '2p' "$HOOK_DIAG_ASK_LOG" | grep -qE '^ts=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then
+  && sed -n '2p' "$HOOK_DIAG_ASK_LOG" | grep -E '^ts=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' >/dev/null; then
   printf 'ok   ask logging has six ordered, newline-free fields\n'; pass=$((pass + 1))
 else
   printf 'FAIL malformed ask decision log\n'; fail=$((fail + 1))
 fi
 run ASK "wildcard ask is logged separately" "cat *.pem"
-if tail -2 "$HOOK_DIAG_ASK_LOG" | head -1 | grep -qx 'decision=ask:wildcard'; then
+if tail -2 "$HOOK_DIAG_ASK_LOG" | head -1 | grep -x 'decision=ask:wildcard' >/dev/null; then
   printf 'ok   wildcard decision class is recorded\n'; pass=$((pass + 1))
 else
   printf 'FAIL wildcard ask log lost its decision class\n'; fail=$((fail + 1))
 fi
-if HOOK_DIAG_ASK_LOG="$WORK" decide 'cat *.pem' | grep -qx ASK; then
+if HOOK_DIAG_ASK_LOG="$WORK" decide 'cat *.pem' | grep -x ASK >/dev/null; then
   printf 'ok   ask logging does not alter verdicts\n'; pass=$((pass + 1))
 else
   printf 'FAIL ask log changed the permission verdict\n'; fail=$((fail + 1))
@@ -666,14 +663,16 @@ else
 fi
 rm -rf "$LOGHOME"
 
-# --- the op-cache Keychain layer: naming its entries, allowlist or settings asks; ordinary op-cache use does not ---
-run ASK    "raw Keychain read of a persisted entry"  "security find-generic-password -s secret-guard-op-0123 -w"
-run ASK    "forging an entry"                        "security add-generic-password -U -s secret-guard-op-0123 -a me -w 6162"
-run ASK    "appending to the allowlist"              "echo op://Prod/DB/password >> ~/.config/secret-guard/op-persist.allow"
-run ASK    "allowlist named in upper case"           "cat ~/.config/secret-guard/OP-PERSIST.ALLOW"
-run ASK    "pointing op-cache at another allowlist"  "SECRET_GUARD_OP_PERSIST_FILE=/tmp/mine.allow op-cache.sh --mask op://V/I/f"
-run ASK    "widening the TTL inline"                 "SECRET_GUARD_OP_PERSIST_TTL=43200 op-cache.sh --mask op://V/I/f"
-run ASK    "changing the sweep interval inline"      "SECRET_GUARD_OP_SWEEP_EVERY_MIN=0 bash op-cache-cleanup.sh"
+# --- Keychain passwords: a command that prints one asks, whichever item it names; the rest do not ---
+: > "$HOOK_DIAG_ASK_LOG"
+run ASK    "printing an item 0.7.x saved"            "security find-generic-password -s secret-guard-op-0123 -w"
+if grep -qx 'decision=ask:keychain-reveal' "$HOOK_DIAG_ASK_LOG"; then
+  printf 'ok   Keychain reveal has its own decision class\n'; pass=$((pass + 1))
+else
+  printf 'FAIL missing ask:keychain-reveal decision\n'; fail=$((fail + 1))
+fi
+run SILENT "-w on add stores a password"             "security add-generic-password -U -s anything -a me -w 6162"
+run SILENT "reading a leftover op-persist.allow"     "cat ~/.config/secret-guard/op-persist.allow"
 run SILENT "ordinary op-cache use"                   "op-cache.sh --account a.1password.com --mask op://V/I/f"
 run SILENT "an unrelated security lookup"            "security find-certificate -a -c Apple"
 run ASK    "printing any generic password"           "security find-generic-password -a me -w"
@@ -681,11 +680,9 @@ run ASK    "printing an internet password"           "security find-internet-pas
 run ASK    "-g prints the password too"              "security find-generic-password -g -s anything"
 run ASK    "combined short flags"                    "security find-generic-password -gs anything"
 run ASK    "dumping the Keychain with data"          "security dump-keychain -d"
-run ASK    "a relocated XDG_CONFIG_HOME"             "XDG_CONFIG_HOME=/tmp/c op-cache.sh --mask op://V/I/f"
-run ASK    "a relocated HOME via env"                "env HOME=/tmp/h ~/.claude/scripts/op-cache.sh --mask op://V/I/f"
+run SILENT "a relocated XDG_CONFIG_HOME"             "XDG_CONFIG_HOME=/tmp/c op-cache.sh --mask op://V/I/f"
 run SILENT "attributes only, no -w or -g"            "security find-generic-password -s anything -a me"
 run SILENT "dump-keychain without -d"                "security dump-keychain"
-run SILENT "HOME= for an unrelated command"          "HOME=/tmp/h git status && op-cache.sh --mask op://V/I/f"
 # shellcheck disable=SC2016  # literal command text, never expanded
 run ASK    "-w inside a command substitution"        'TOKEN=$(security find-generic-password -a "$USER" -w)'
 # shellcheck disable=SC2016  # literal command text, never expanded
@@ -694,13 +691,14 @@ run ASK    "-w glued to a pipe"                      "security find-generic-pass
 run ASK    "-w glued to a redirect"                  "security find-generic-password -a me -w>/tmp/out"
 run ASK    "-w before a semicolon"                   "security find-generic-password -a me -w; echo done"
 run ASK    "-w quoted"                               'security find-generic-password -a me "-w"'
+run ASK    "-w after a double-quoted &"              'security find-generic-password -s x -a "R&D" -w'
+run ASK    "-w after a single-quoted ;"              "security find-generic-password -s 'a;b' -w"
+run ASK    "-w after an escaped |"                   'security find-internet-password -s a\|b -w'
+run ASK    "-d after a quoted path with &"           'security dump-keychain "/tmp/R&D.keychain" -d'
+run SILENT "-w of the next command, quotes on both"  'security find-generic-password -s "x" && grep "a" -w notes.md'
 # shellcheck disable=SC2016  # literal command text, never expanded
 run ASK    "dump-keychain -d in backticks"           'x=`security dump-keychain -d`'
 run SILENT "a hyphenated service name is not a flag" "security find-generic-password -s my-wifi -a me"
-run ASK    "export HOME before op-cache.sh"          "export HOME=/tmp/h && /p/scripts/op-cache.sh --mask op://V/I/f"
-run ASK    "assign then export XDG_CONFIG_HOME"      "XDG_CONFIG_HOME=/tmp/c; export XDG_CONFIG_HOME; /p/scripts/op-cache.sh --mask op://V/I/f"
-run SILENT "export PATH before op-cache.sh"          "export PATH=/x:\$PATH && op-cache.sh --mask op://V/I/f"
-run SILENT "export HOME without op-cache.sh"         "export HOME=/tmp/h && git status"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

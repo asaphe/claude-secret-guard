@@ -442,7 +442,7 @@ the prompt would hand over exactly what the prompt exists to withhold.
 Bash reader asks are not logged unless `HOOK_DIAG_ASK_LOG` is set to a
 non-empty path. When enabled, each record has `ts`, `hook`, `session`,
 `decision` and the complete command flattened to one line. Decision classes
-are `ask:literal`, `ask:wildcard`, `ask:inspection`, `ask:persist-layer`,
+are `ask:literal`, `ask:wildcard`, `ask:inspection`, `ask:keychain-reveal`,
 `ask:deadline` and `ask:aborted`. Logging failure leaves the permission
 decision intact. The log contains command text, so keep it private as you
 would a transcript.
@@ -554,6 +554,15 @@ scanned asks for.
 The segment rule (§ Which wildcards are asked about) now clears the
 `env[*]` shape on its own. The exemption still matters for a template whose
 literal text holds a secret segment, such as `{.metadata.name}.env*`.
+
+### Keychain passwords
+
+The Bash reader gate also asks before `security find-generic-password` or
+`find-internet-password` with `-w` or `-g`, and before
+`security dump-keychain -d`, whichever item they name: each prints a password
+into the transcript. Listing items without those flags does not ask. The check
+matches command text, so a flag or command name assembled at runtime is not
+caught. A quoted or escaped `;`, `&` or `|` counts as part of an argument.
 
 ## Why one Bash authority script, not several parallel hooks
 
@@ -739,84 +748,51 @@ whose value genuinely is the text `None` still caches correctly. This
 makes `jq` a hard dependency of that wrapper.
 
 `scripts/op-cache-cleanup.sh` is a `Stop` hook that purges both cache
-directories when the session ends, so values don't sit in `/tmp`
-indefinitely.
+directories each time Claude finishes a reply, so values don't sit in `/tmp`
+indefinitely. It also runs on `SessionStart`, for a session that was
+interrupted before `Stop` and is now resumed.
 
-### Keychain persistence
+### Keychain saving, removed in 0.8.0
 
-The 1Password CLI authorizes per TTY, and an agent's shell has none, so
-each `op read` in a new session can raise a fresh 1Password approval even
-while the app is unlocked. For URIs you list, `op-cache.sh` also keeps the
-value in the macOS login Keychain, so later sessions reuse it without
-calling `op`.
+Releases 0.7.0 to 0.7.4 could also keep a 1Password value in the macOS login
+Keychain, for URIs listed in `op-persist.allow`. 0.8.0 removes that. The saved
+item trusted `/usr/bin/security`, so any program running as your user could read
+it without a prompt, for as long as the item existed. `op-cache.sh` now keeps a
+value only until Claude finishes its reply, so a later reply or a new session
+can ask for 1Password approval again.
 
-- **Opt-in per URI.** List one exact URI per line in
-  `~/.config/secret-guard/op-persist.allow` (override the path with
-  `SECRET_GUARD_OP_PERSIST_FILE`). For a call with `--account`, the line is
-  `<account> <uri>`. A line starting `op://` never has an account, so a URI
-  containing a space is read whole. Anything not listed keeps the
-  per-session behaviour.
-- **Bounded.**
-  - An entry older than `SECRET_GUARD_OP_PERSIST_TTL` seconds is deleted
-    when next read and fetched again from 1Password.
-  - The default is 14400 (4 hours). Set it when starting a long session
-    (`SECRET_GUARD_OP_PERSIST_TTL=43200 claude`) to keep entries longer.
-  - Values above 43200 (12 hours, 1Password's own limit) are capped. `0`
-    turns persistence off.
-  - An entry dated in the future counts as expired. `--refresh` always goes
-    to 1Password and rewrites the entry.
-- **Swept.**
-  - `op-cache-cleanup.sh` runs on `SessionStart` and `Stop`. It deletes
-    every `secret-guard-op-*` entry that is past the TTL or no longer listed
-    in the allowlist. Removing a URI from the file, or the file itself,
-    revokes its entry.
-  - The first persisted entry creates a mode-600 marker under
-    `${XDG_CACHE_HOME:-$HOME/.cache}/secret-guard`; cleanup skips Keychain
-    listing until that marker exists. Entries are dated from their comment
-    attribute, so the sweep reads no secret values.
-  - Listing the Keychain costs about 0.3 s, so the sweep runs at most once
-    every `SECRET_GUARD_OP_SWEEP_EVERY_MIN` minutes (default 15; `0` means
-    every run). A pass that cannot list the Keychain is retried at the next
-    run.
-  - Uninstalling the plugin stops the sweep. Purge by hand first:
-    `security dump-keychain | sed -nE 's/.*"svce"<blob>="(secret-guard-op-[0-9a-f]+)".*/\1/p' | sort -u | while read -r s; do security delete-generic-password -s "$s" >/dev/null; done`
-- **Stored** as item `secret-guard-op-<sha256 of account and uri>`, with
-  the value hex-encoded in the password and the write time in the comment.
-  It is written through `security -i` on stdin, so the value never appears
-  in an argv. A value over 1,900 bytes does not fit one `security -i` line;
-  it is cached for the session only, and the wrapper says so. The masked
-  output and the session file are unchanged.
-- **Guarded.** These ask first:
-  - a Bash command that names a `secret-guard-op-` entry, `op-persist.allow`,
-    or a `SECRET_GUARD_OP_PERSIST_*` / `SECRET_GUARD_OP_SWEEP_*` setting;
-  - any `security find-generic-password` / `find-internet-password` with
-    `-w` or `-g`, or `security dump-keychain -d`, whatever entry it names;
-  - `op-cache.sh` run with an inline or exported `HOME`, `XDG_CONFIG_HOME` or
-    `XDG_CACHE_HOME`, which would relocate the allowlist or the sweep marker;
-  - a Write or Edit of `op-persist.allow`, or one whose content names
-    `SECRET_GUARD_OP_` (a `settings.json` `env` block, for example).
+`scripts/keychain-cleanup.sh` runs at session start and deletes what those
+releases left behind:
 
-  Outside `op-cache.sh`, those commands could print a kept secret, forge an
-  entry, or widen the list or the TTL.
+- It finds items by exact name, `secret-guard-op-` followed by 64 hex digits, in
+  the Keychain's attribute listing. It never reads a value and leaves every
+  other item alone.
+- It says how many items it deleted. If it cannot delete an item, it says that
+  too, and the next session tries again.
+- If it cannot list the Keychain, the next session tries again. It says so at
+  once when there is a sign that the feature was used, and otherwise from the
+  second failure in a row.
+- Once nothing is left, neither items nor list entries, it lists the Keychain
+  only once a week, in case an older release still running in another session
+  saved an item again.
+- While `op-persist.allow` still lists something, each session start says that
+  the file no longer has any effect. The plugin never edits or deletes the file.
+- Without `security` (any non-macOS machine), it does nothing.
 
-  The check matches command text. It misses **any command that avoids these
-  strings**, for example a glob on the list file (`op-persist.al*`), quotes
-  splitting a name (`secret-guard"-op-"…`), a name assembled at runtime, or
-  a `settings.json` `env` block setting `HOME`, `XDG_CONFIG_HOME` or
-  `XDG_CACHE_HOME` (the
-  relocated list must still be created as `op-persist.allow`, which asks).
-  It stops an agent widening the layer through ordinary commands, not a
-  determined one. Using the layer means accepting that residual.
-- **Trust boundary.**
-  - The item's only trusted application is `/usr/bin/security`, so any
-    process running as your user can read it through `security` without a
-    prompt. That is less protection than an item an app created for itself,
-    which prompts other callers.
-  - Time Machine snapshots of the login keychain can outlive the TTL.
-  - The per-session file under `/tmp` was already readable by the same
-    processes for the length of a turn. This layer extends that window to
-    the TTL. List only what an agent reads across many sessions.
-- Without `security` or `xxd` (non-macOS), persistence is skipped.
+The cleanup stays in the plugin until at least 31 December 2027, so a late
+upgrade is still cleaned. `SECRET_GUARD_OP_PERSIST_TTL` and
+`SECRET_GUARD_OP_SWEEP_EVERY_MIN` no longer do anything, and
+`SECRET_GUARD_OP_PERSIST_FILE` is read only to find a leftover list.
+
+What the cleanup cannot do:
+
+- **Reach a machine that never runs 0.8.0.** If you uninstall a 0.7.x release
+  instead of upgrading, delete the items by hand:
+  `security dump-keychain | sed -nE 's/^ *"svce"<blob>="(secret-guard-op-[0-9a-f]{64})"$/\1/p' | while read -r s; do security delete-generic-password -s "$s" >/dev/null; done`
+- **Reach a keychain that is no longer in your search list.** It lists the ones
+  `security list-keychains` shows.
+- **Reach backups.** A Time Machine copy of the login keychain can still hold a
+  deleted item. If a listed secret matters, replace it.
 
 ### Cache namespacing
 
