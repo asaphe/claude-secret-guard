@@ -44,16 +44,14 @@ ask() {
   exit 0
 }
 
-# see README § Keychain persistence — a command naming the layer's entries, allowlist or settings could read, forge or widen it outside op-cache.sh.
+# Passwords printed by security would enter the transcript even without a file reader — see README § Keychain passwords.
 _sg_nc=""; shopt -q nocasematch && _sg_nc=1; shopt -s nocasematch
-_sg_kc_reveal="find-(generic|internet)-password([^;&|]*[[:space:]])?[\"']?-[a-z]*[wg][a-z]*([^a-z-]|\$)|dump-keychain([^;&|]*[[:space:]])?[\"']?-[a-z]*d[a-z]*([^a-z-]|\$)"
-_sg_relocate='(^|[[:space:];&|(])(HOME|XDG_CONFIG_HOME|XDG_CACHE_HOME)=[^[:space:]]*[[:space:]]([^;&|]*[[:space:]])?[^[:space:];&|]*op-cache\.sh'
-_sg_export='(^|[[:space:];&|(])export[[:space:]]+([^;&|]*[[:space:]])?(HOME|XDG_CONFIG_HOME|XDG_CACHE_HOME)([=[:space:];&|]|$)'
-if [[ $CMD == *secret-guard-op-* || $CMD == *op-persist.allow* || $CMD == *SECRET_GUARD_OP_PERSIST_* || $CMD == *SECRET_GUARD_OP_SWEEP_* ]] \
-   || { [[ $CMD == *security* ]] && [[ $CMD =~ $_sg_kc_reveal ]]; } || [[ $CMD =~ $_sg_relocate ]] \
-   || { [[ $CMD == *op-cache.sh* ]] && [[ $CMD =~ $_sg_export ]]; }; then
+# The second branch reads a quoted or escaped ; & or | as part of an argument, so -a "R&D" does not hide a later -w.
+_sg_kc_args="(([^;&|]*|([^;&|\"'\\\\]|\\\\.|\"[^\"]*\"|'[^']*')*)[[:space:]])?[\"']?-[a-z]*"
+_sg_kc_reveal="find-(generic|internet)-password${_sg_kc_args}[wg][a-z]*([^a-z-]|\$)|dump-keychain${_sg_kc_args}d[a-z]*([^a-z-]|\$)"
+if [[ $CMD == *security* ]] && [[ $CMD =~ $_sg_kc_reveal ]]; then
   [ -n "$_sg_nc" ] || shopt -u nocasematch
-  ask "READ-SECRET GUARD: this command reaches the op-cache Keychain layer: it names a secret-guard-op-* entry, the op-persist.allow list or a SECRET_GUARD_OP_* setting, prints a Keychain secret with security (-w, -g or dump-keychain -d), or runs op-cache.sh with a relocated HOME, XDG_CONFIG_HOME or XDG_CACHE_HOME. That can put a kept secret in the transcript, forge an entry, or widen which secrets are kept across sessions. Approve only if you meant to." "ask:persist-layer"
+  ask "READ-SECRET GUARD: this command prints a Keychain password with security (-w, -g or dump-keychain -d), which would put it in the transcript. Approve only if you meant to." "ask:keychain-reveal"
 fi
 [ -n "$_sg_nc" ] || shopt -u nocasematch
 

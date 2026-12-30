@@ -741,10 +741,10 @@ for script in $(jq -r '.. | .command? // empty' "$PLUGIN_ROOT/hooks/hooks.json" 
               $(sed -n 's/.*sg_stage \([a-z-]*\.sh\).*/\1/p' "$PLUGIN_ROOT/scripts/bash-secret-authority.sh"); do
   checked=$((${checked:-0} + 1))
   if [ "$(sed -n '3,6p' "$PLUGIN_ROOT/scripts/$script")" = "$PREAMBLE" ]; then ok; else bad "$script does not open with the shared preamble"; fi
-  if sed -n '1,2p' "$PLUGIN_ROOT/scripts/$script" | grep -qv '^#'; then bad "$script runs a line before its preamble"; else ok; fi
+  if sed -n '1,2p' "$PLUGIN_ROOT/scripts/$script" | grep -v '^#' >/dev/null; then bad "$script runs a line before its preamble"; else ok; fi
 done
-# Seven wired hook entries (op-cache-cleanup.sh on both SessionStart and Stop) and four stages, op-read-guard.sh in both lists.
-if [ "${checked:-0}" -eq 11 ]; then ok; else bad "control: the preamble check read ${checked:-0} scripts, not the 7 hook entries and 4 stages"; fi
+# Eight wired hook entries (op-cache-cleanup.sh on both SessionStart and Stop) and four stages, op-read-guard.sh in both lists.
+if [ "${checked:-0}" -eq 12 ]; then ok; else bad "control: the preamble check read ${checked:-0} scripts, not the 8 hook entries and 4 stages"; fi
 
 echo "=== Normalization memo and gates ==="
 # shellcheck source-path=SCRIPTDIR/..
